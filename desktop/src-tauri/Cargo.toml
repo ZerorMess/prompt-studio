@@ -1,6 +1,6 @@
 [package]
 name = "prompt-studio"
-version = "1.4.0"
+version = "1.4.1"
 description = "Prompt Studio"
 authors = ["Prompt Studio contributors"]
 edition = "2021"
