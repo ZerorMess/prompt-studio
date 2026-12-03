@@ -89,18 +89,42 @@ def dictionary_path() -> Path:
 
 
 def load_settings() -> dict:
-    """Optional data/settings.json (title, subtitle, auto_update_check) for per-install branding."""
+    """Optional data/settings.json (title, subtitle, auto_update_check, language) for per-install branding."""
     path = DATA / "settings.json"
     out = {}
     try:
         raw = json.loads(path.read_text(encoding="utf-8-sig"))
         if isinstance(raw, dict):
-            for k in ("title", "subtitle", "auto_update_check"):
+            for k in ("title", "subtitle", "auto_update_check", "language"):
                 if k in raw:
                     out[k] = raw[k]
     except Exception:
         pass
     return out
+
+
+LANGUAGES = ("en", "ja", "zh-TW", "zh-CN", "ko")
+
+
+def save_language(lang: str) -> dict:
+    """Persist the UI language into data/settings.json, keeping every other key untouched."""
+    if lang not in LANGUAGES:
+        raise ValueError("unsupported language")
+    path = DATA / "settings.json"
+    obj = {}
+    if path.exists():
+        try:
+            obj = json.loads(path.read_text(encoding="utf-8-sig"))
+        except Exception:
+            obj = None
+        if not isinstance(obj, dict):
+            raise ValueError("settings.json is not a JSON object; refusing to overwrite it")
+    obj["language"] = lang
+    DATA.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+    return load_settings()
 
 
 def load() -> dict:
@@ -258,6 +282,18 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path == "/api/settings":
+            try:
+                patch = self._read_json()
+                lang = patch.get("language") if isinstance(patch, dict) else None
+                if not isinstance(lang, str):
+                    raise ValueError('only "language" can be saved')
+                self._json({"ok": True, "settings": save_language(lang)})
+            except ValueError as exc:
+                self._err(400, str(exc))
+            except Exception as exc:
+                self._err(500, str(exc))
+            return
         if path in ("/api/dictionary", "/api/data", "/api/import"):
             try:
                 incoming = self._read_json()

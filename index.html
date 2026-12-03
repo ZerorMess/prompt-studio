@@ -10,22 +10,23 @@
   <div class="app">
     <header class="top">
       <div class="brand">
-        <h1>提示詞工作室</h1>
-        <small>AI 繪圖／動畫提示詞推薦與組詞工具 · Local prompt builder</small>
+        <h1 data-i18n="app.title">提示詞工作室</h1>
+        <small data-i18n="app.subtitle">AI 繪圖／動畫提示詞推薦與組詞工具 · Local prompt builder</small>
       </div>
       <div class="search-wrap">
         <span class="search-ico" aria-hidden="true">⌕</span>
-        <input id="search" type="search" placeholder="搜尋英文 tag 或中文說明…" autocomplete="off" />
+        <input id="search" type="search" placeholder="搜尋英文 tag 或中文說明…" data-i18n-placeholder="search.placeholder" autocomplete="off" />
         <div id="typeahead" class="typeahead" hidden></div>
       </div>
       <div class="top-actions">
+        <select id="lang-select" class="lang-select" aria-label="Language" title="Language"></select>
         <span id="status" class="status">載入中…</span>
         <button type="button" class="btn" id="btn-update" hidden>檢查更新</button>
-        <button type="button" class="btn" id="btn-cats">分類管理</button>
-        <button type="button" class="btn" id="btn-chars">角色卡</button>
-        <button type="button" class="btn" id="btn-tpls">模板</button>
-        <button type="button" class="btn" id="btn-export">匯出 JSON</button>
-        <button type="button" class="btn" id="btn-import">匯入 JSON</button>
+        <button type="button" class="btn" id="btn-cats" data-i18n="btn.cats">分類管理</button>
+        <button type="button" class="btn" id="btn-chars" data-i18n="btn.chars">角色卡</button>
+        <button type="button" class="btn" id="btn-tpls" data-i18n="btn.tpls">模板</button>
+        <button type="button" class="btn" id="btn-export" data-i18n="btn.export">匯出 JSON</button>
+        <button type="button" class="btn" id="btn-import" data-i18n="btn.import">匯入 JSON</button>
         <input id="import-file" type="file" accept="application/json,.json" hidden />
       </div>
     </header>
@@ -37,56 +38,56 @@
 
     <main class="main">
       <section class="col" id="list-col">
-        <h2>條目 <span id="list-count" class="muted"></span></h2>
+        <h2><span data-i18n="list.title">條目</span> <span id="list-count" class="muted"></span></h2>
         <div class="row-actions">
-          <button type="button" class="btn primary" id="btn-add-entry">新增條目</button>
-          <label class="toggle"><input type="checkbox" id="show-archived" /> 顯示已封存</label>
+          <button type="button" class="btn primary" id="btn-add-entry" data-i18n="list.add">新增條目</button>
+          <label class="toggle"><input type="checkbox" id="show-archived" /> <span data-i18n="list.showArchived">顯示已封存</span></label>
         </div>
         <div id="entry-list" class="entry-list"></div>
       </section>
 
       <section class="col" id="detail-col">
-        <h2>說明與搭配</h2>
+        <h2 data-i18n="detail.title">說明與搭配</h2>
         <div id="detail" class="detail">
-          <p class="empty">從左邊選一個標籤，或在上方搜尋。選好後可加入正向或負向組詞區。</p>
+          <p class="empty" data-i18n="detail.empty">從左邊選一個標籤，或在上方搜尋。選好後可加入正向或負向組詞區。</p>
         </div>
       </section>
 
       <section class="col" id="builder-col">
-        <h2>組詞區</h2>
+        <h2 data-i18n="builder.title">組詞區</h2>
         <div class="row-actions">
-          <select id="char-select" title="插入角色卡"></select>
-          <button type="button" class="btn" id="btn-insert-char">插入角色卡</button>
-          <select id="tpl-select" title="套用模板"></select>
-          <button type="button" class="btn" id="btn-apply-tpl">套用模板</button>
+          <select id="char-select" title="插入角色卡" data-i18n-title="btn.insertChar"></select>
+          <button type="button" class="btn" id="btn-insert-char" data-i18n="btn.insertChar">插入角色卡</button>
+          <select id="tpl-select" title="套用模板" data-i18n-title="btn.applyTpl"></select>
+          <button type="button" class="btn" id="btn-apply-tpl" data-i18n="btn.applyTpl">套用模板</button>
         </div>
         <div class="builder-block">
           <header>
-            <h2 style="color: var(--pos)">正向</h2>
+            <h2 style="color: var(--pos)" data-i18n="builder.pos">正向</h2>
             <div>
-              <button type="button" class="btn pos" id="btn-copy-pos">複製正向</button>
-              <button type="button" class="btn ghost" id="btn-clear-pos">清空</button>
+              <button type="button" class="btn pos" id="btn-copy-pos" data-i18n="btn.copyPos">複製正向</button>
+              <button type="button" class="btn ghost" id="btn-clear-pos" data-i18n="common.clear">清空</button>
             </div>
           </header>
           <div id="pos-chips" class="chips"></div>
-          <textarea id="pos-preview" class="preview" spellcheck="false" aria-label="正向預覽"></textarea>
+          <textarea id="pos-preview" class="preview" spellcheck="false" aria-label="正向預覽" data-i18n-aria="builder.posPreview"></textarea>
         </div>
         <div class="builder-block">
           <header>
-            <h2 style="color: var(--neg)">負向</h2>
+            <h2 style="color: var(--neg)" data-i18n="builder.neg">負向</h2>
             <div>
-              <button type="button" class="btn neg" id="btn-copy-neg">複製負向</button>
-              <button type="button" class="btn ghost" id="btn-clear-neg">清空</button>
+              <button type="button" class="btn neg" id="btn-copy-neg" data-i18n="btn.copyNeg">複製負向</button>
+              <button type="button" class="btn ghost" id="btn-clear-neg" data-i18n="common.clear">清空</button>
             </div>
           </header>
           <div id="neg-chips" class="chips"></div>
-          <textarea id="neg-preview" class="preview" spellcheck="false" aria-label="負向預覽"></textarea>
+          <textarea id="neg-preview" class="preview" spellcheck="false" aria-label="負向預覽" data-i18n-aria="builder.negPreview"></textarea>
         </div>
         <div class="row-actions">
-          <button type="button" class="btn primary" id="btn-copy-both">一次複製正負向</button>
-          <button type="button" class="btn" id="btn-save-tpl">存成模板</button>
+          <button type="button" class="btn primary" id="btn-copy-both" data-i18n="btn.copyBoth">一次複製正負向</button>
+          <button type="button" class="btn" id="btn-save-tpl" data-i18n="btn.saveTpl">存成模板</button>
         </div>
-        <p class="helper">權重可在標籤旁直接改，複製時會寫成 (tag:1.2)。部分動畫模型請用完整句子寫動作，且不要把負向詞貼進沒有負向欄的模型。</p>
+        <p class="helper" data-i18n="builder.helper">權重可在標籤旁直接改，複製時會寫成 (tag:1.2)。部分動畫模型請用完整句子寫動作，且不要把負向詞貼進沒有負向欄的模型。</p>
       </section>
     </main>
   </div>
@@ -95,6 +96,7 @@
     <div class="modal" id="modal"></div>
   </div>
 
+  <script src="i18n.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

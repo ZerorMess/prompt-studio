@@ -120,14 +120,14 @@ pub fn data_file() -> Result<PathBuf, String> {
 }
 
 /// Optional per-install branding/behaviour: `<root>\data\settings.json`.
-/// Only whitelisted keys are exposed: title, subtitle, auto_update_check.
+/// Only whitelisted keys are exposed: title, subtitle, auto_update_check, language.
 pub fn load_settings() -> Value {
     let mut out = Map::new();
     if let Ok(root) = studio_root() {
         let path = root.join("data").join("settings.json");
         if let Ok(text) = fs::read_to_string(path) {
             if let Ok(Value::Object(m)) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) {
-                for k in ["title", "subtitle", "auto_update_check"] {
+                for k in ["title", "subtitle", "auto_update_check", "language"] {
                     if let Some(v) = m.get(k) {
                         out.insert(k.to_string(), v.clone());
                     }
@@ -136,6 +136,35 @@ pub fn load_settings() -> Value {
         }
     }
     Value::Object(out)
+}
+
+pub const LANGUAGES: [&str; 5] = ["en", "ja", "zh-TW", "zh-CN", "ko"];
+
+/// Persist the UI language into `<root>\data\settings.json`, keeping every other key untouched.
+/// Only the `language` key can be written through this path.
+pub fn save_language(lang: &str) -> Result<Value, String> {
+    if !LANGUAGES.contains(&lang) {
+        return Err("unsupported language".into());
+    }
+    let _g = lock();
+    let root = studio_root()?;
+    let dir = root.join("data");
+    let path = dir.join("settings.json");
+    let mut obj = match fs::read_to_string(&path) {
+        Ok(text) => match serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) {
+            Ok(Value::Object(m)) => m,
+            _ => return Err("settings.json is not a JSON object; refusing to overwrite it".into()),
+        },
+        Err(_) => Map::new(),
+    };
+    obj.insert("language".to_string(), Value::String(lang.to_string()));
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let tmp = dir.join("settings.json.tmp");
+    let text = serde_json::to_string_pretty(&Value::Object(obj)).map_err(|e| e.to_string())?;
+    fs::write(&tmp, text + "\n").map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    drop(_g);
+    Ok(load_settings())
 }
 
 fn old_dir() -> Result<PathBuf, String> {
