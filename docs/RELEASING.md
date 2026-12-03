@@ -45,3 +45,12 @@ Create `data\settings.json` in the data folder:
 ```
 
 Only `title`, `subtitle`, and `auto_update_check` are read.
+
+## Actions usage
+
+GitHub-hosted standard runners are free for this public repository, but it is still worth keeping Actions light.
+
+- Pull requests and pushes to `main` only run the short `guard` job (content check + `py_compile`, typically under a minute on `ubuntu-latest`). They do **not** compile Rust or build the installer.
+- Compile and test the desktop app on your machine: `cd desktop && npm run dev` or `npm run build`, and `cargo check` in `desktop/src-tauri` (create `desktop/web` first with `node copy-web.js` if you just cloned; a `.gitkeep` is in the repo so `cargo check` can run even before that copy).
+- A tagged release (`release.yml` on `windows-latest`) is the only CI build. Expect roughly 10–20 minutes the first time (Rust toolchain, npm, NSIS) and often around 8–15 minutes later if the cache is warm.
+- Keep releases infrequent. Do not use Actions to trial-compile or test every change.

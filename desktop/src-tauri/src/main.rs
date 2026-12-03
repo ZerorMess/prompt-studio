@@ -6,7 +6,7 @@ mod http_api;
 use std::time::{Duration, Instant};
 
 use dictionary::{data_file, export_text, load, save};
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_updater::UpdaterExt;
 
 fn main() {

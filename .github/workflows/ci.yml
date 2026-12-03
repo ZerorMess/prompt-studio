@@ -5,6 +5,8 @@ on:
   pull_request:
 permissions:
   contents: read
+# Public-repo standard runners are free, but keep this workflow cheap.
+# Compile and package only on version tags (see release.yml). Test locally.
 jobs:
   guard:
     runs-on: ubuntu-latest
@@ -17,14 +19,3 @@ jobs:
         run: python scripts/check_public.py
       - name: Python server compiles
         run: python -m py_compile serve.py
-  rust-check:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: desktop/src-tauri
-      - name: cargo check
-        working-directory: desktop/src-tauri
-        run: cargo check
