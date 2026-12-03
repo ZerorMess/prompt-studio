@@ -6,7 +6,8 @@ mod http_api;
 use std::time::{Duration, Instant};
 
 use dictionary::{data_file, export_text, load, save};
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_updater::UpdaterExt;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -39,11 +40,15 @@ fn main() {
     }
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             load_dictionary,
             save_dictionary,
             export_dictionary_text,
-            import_dictionary
+            import_dictionary,
+            app_version,
+            check_update,
+            install_update
         ])
         .setup(move |app| {
             let mut builder = WebviewWindowBuilder::new(
@@ -160,4 +165,41 @@ fn import_dictionary(doc: serde_json::Value) -> Result<dictionary::SaveResult, S
     let result = save(doc)?;
     http_api::REVISION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     Ok(result)
+}
+
+#[tauri::command]
+fn app_version(app: tauri::AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+/// Checks the signed update feed (GitHub Releases latest.json). Never installs anything by itself.
+#[tauri::command]
+async fn check_update(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    let current = app.package_info().version.to_string();
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    match updater.check().await.map_err(|e| e.to_string())? {
+        Some(u) => Ok(serde_json::json!({
+            "available": true,
+            "current": current,
+            "version": u.version,
+            "notes": u.body,
+            "date": u.date.map(|d| d.to_string()),
+        })),
+        None => Ok(serde_json::json!({ "available": false, "current": current })),
+    }
+}
+
+/// Downloads + verifies the signature + installs, then restarts. Only runs when the user clicks update.
+/// User data (data\ folder) lives outside the install dir and is not touched.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
+        return Err("目前已是最新版".into());
+    };
+    update
+        .download_and_install(|_chunk, _total| {}, || {})
+        .await
+        .map_err(|e| e.to_string())?;
+    app.restart();
 }

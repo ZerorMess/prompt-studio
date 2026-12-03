@@ -11,6 +11,7 @@
     "core:window:default",
     "core:app:default",
     "core:resources:default",
-    "allow-dictionary"
+    "allow-dictionary",
+    "allow-updater"
   ]
 }

@@ -11,7 +11,8 @@ data/.dictionary*.tmp
 **/node_modules/
 **/target/
 desktop/src-tauri/gen/
-desktop/web/
+desktop/web/*
+!desktop/web/.gitkeep
 .venv/
 __pycache__/
 *.pyc
@@ -27,3 +28,7 @@ _install/
 .DS_Store
 Thumbs.db
 *.log
+
+# per-install settings
+data/settings.json
+
