@@ -138,7 +138,18 @@ window.I18N = {
     "char.new": "新增角色卡",
     "char.edit": "編輯角色卡",
     "char.lora": "LoRA 觸發詞",
-    "char.traits": "固定特徵（逗號分隔）"
+    "char.traits": "固定特徵（逗號分隔）",
+    "color.label": "顏色",
+    "color.pick": "選擇顏色",
+    "color.clear": "清除顏色",
+    "color.inherit": "未設定，沿用子分類／分類的顏色",
+    "color.helper": "顏色會顯示在左側清單與組詞區的標籤上；條目沒有自己的顏色時，會沿用子分類，再沿用分類的顏色。",
+    "row.removePos": "從正向移除",
+    "row.removeNeg": "從負向移除",
+    "row.details": "詳細說明",
+    "builder.empty": "還沒有標籤",
+    "builder.dragTitle": "拖曳以調整順序",
+    "builder.dragHint": "拖曳標籤可調整順序（也能拖到另一個清單），下方文字框會同步更新，也可以直接編輯文字。"
   },
   "en": {
     "app.title": "Prompt Studio",
@@ -276,7 +287,18 @@ window.I18N = {
     "char.new": "Add character",
     "char.edit": "Edit character",
     "char.lora": "LoRA trigger word",
-    "char.traits": "Fixed traits (comma-separated)"
+    "char.traits": "Fixed traits (comma-separated)",
+    "color.label": "Color",
+    "color.pick": "Pick a color",
+    "color.clear": "Clear color",
+    "color.inherit": "Not set; uses the subcategory/category color",
+    "color.helper": "Colors appear on the list rows and on the prompt chips. An entry without its own color uses its subcategory's color, then its category's.",
+    "row.removePos": "Remove from positive",
+    "row.removeNeg": "Remove from negative",
+    "row.details": "Details",
+    "builder.empty": "No tags yet",
+    "builder.dragTitle": "Drag to reorder",
+    "builder.dragHint": "Drag tags to reorder them (or into the other list). The text box below stays in sync, and you can edit the text directly."
   },
   "ja": {
     "app.title": "プロンプトスタジオ",
@@ -414,7 +436,18 @@ window.I18N = {
     "char.new": "キャラクターカードを追加",
     "char.edit": "キャラクターカードを編集",
     "char.lora": "LoRA トリガーワード",
-    "char.traits": "固定の特徴（カンマ区切り）"
+    "char.traits": "固定の特徴（カンマ区切り）",
+    "color.label": "色",
+    "color.pick": "色を選択",
+    "color.clear": "色をクリア",
+    "color.inherit": "未設定（サブカテゴリ／カテゴリの色を使用）",
+    "color.helper": "色は左のリストの行とプロンプトのチップに表示されます。エントリに色がない場合は、サブカテゴリ、次にカテゴリの色を使います。",
+    "row.removePos": "ポジティブから削除",
+    "row.removeNeg": "ネガティブから削除",
+    "row.details": "詳細",
+    "builder.empty": "タグはまだありません",
+    "builder.dragTitle": "ドラッグで並べ替え",
+    "builder.dragHint": "タグをドラッグして並べ替えられます（もう一方のリストへも移動可）。下のテキスト欄は同期され、直接編集もできます。"
   },
   "zh-CN": {
     "app.title": "提示词工作室",
@@ -552,7 +585,18 @@ window.I18N = {
     "char.new": "新增角色卡",
     "char.edit": "编辑角色卡",
     "char.lora": "LoRA 触发词",
-    "char.traits": "固定特征（逗号分隔）"
+    "char.traits": "固定特征（逗号分隔）",
+    "color.label": "颜色",
+    "color.pick": "选择颜色",
+    "color.clear": "清除颜色",
+    "color.inherit": "未设置，沿用子分类／分类的颜色",
+    "color.helper": "颜色会显示在左侧列表与组词区的标签上；条目没有自己的颜色时，会沿用子分类，再沿用分类的颜色。",
+    "row.removePos": "从正向移除",
+    "row.removeNeg": "从负向移除",
+    "row.details": "详细说明",
+    "builder.empty": "还没有标签",
+    "builder.dragTitle": "拖动以调整顺序",
+    "builder.dragHint": "拖动标签可调整顺序（也能拖到另一个列表），下方文本框会同步更新，也可以直接编辑文字。"
   },
   "ko": {
     "app.title": "프롬프트 스튜디오",
@@ -690,6 +734,17 @@ window.I18N = {
     "char.new": "캐릭터 카드 추가",
     "char.edit": "캐릭터 카드 편집",
     "char.lora": "LoRA 트리거 단어",
-    "char.traits": "고정 특징(쉼표로 구분)"
+    "char.traits": "고정 특징(쉼표로 구분)",
+    "color.label": "색상",
+    "color.pick": "색상 선택",
+    "color.clear": "색상 지우기",
+    "color.inherit": "설정 안 됨(하위 카테고리/카테고리 색상 사용)",
+    "color.helper": "색상은 왼쪽 목록의 행과 프롬프트 칩에 표시됩니다. 항목에 자체 색상이 없으면 하위 카테고리, 그다음 카테고리의 색상을 사용합니다.",
+    "row.removePos": "긍정에서 제거",
+    "row.removeNeg": "부정에서 제거",
+    "row.details": "상세 보기",
+    "builder.empty": "태그가 아직 없습니다",
+    "builder.dragTitle": "드래그하여 순서 변경",
+    "builder.dragHint": "태그를 드래그해 순서를 바꿀 수 있습니다(다른 목록으로도 이동 가능). 아래 텍스트 상자는 동기화되며 직접 편집할 수도 있습니다."
   }
 };

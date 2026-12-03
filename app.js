@@ -178,6 +178,49 @@ function entryByTag(tag) {
     (state.data.entries || []).find((e) => e.tag === tag);
 }
 
+/* ---------- colors (optional "color": "#rrggbb" on categories, subcategories and entries) ---------- */
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
+function safeColor(c) {
+  return typeof c === "string" && HEX_COLOR.test(c.trim()) ? c.trim().toLowerCase() : "";
+}
+
+function colorCtx() {
+  const sub = new Map();
+  const cat = new Map();
+  (state.data.subcategories || []).forEach((s) => sub.set(s.id, safeColor(s.color)));
+  (state.data.categories || []).forEach((c) => cat.set(c.id, safeColor(c.color)));
+  return { sub, cat };
+}
+
+/* An entry uses its own color, else its subcategory's, else its category's. */
+function effectiveColor(e, ctx) {
+  if (!e) return "";
+  const own = safeColor(e.color);
+  if (own) return own;
+  const c = ctx || colorCtx();
+  return c.sub.get(e.subcategory_id) || c.cat.get(e.category_id) || "";
+}
+
+function inheritedColor(e) {
+  return effectiveColor({ category_id: e.category_id, subcategory_id: e.subcategory_id });
+}
+
+function colorDot(color) {
+  return color ? `<span class="cdot" style="--c:${color}"></span>` : "";
+}
+
+const ICONS = {
+  plus: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>',
+  minus: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8h10" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>',
+  edit: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 13l.8-3.2L11 2.6l2.4 2.4-7.2 7.2L3 13z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" fill="none"/></svg>',
+  info: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M8 7.2V11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="5" r="0.95" fill="currentColor"/></svg>',
+};
+
+function rowBtn(act, cls, label, icon) {
+  return `<button type="button" class="icon-btn ${cls}" data-act="${act}" title="${esc(label)}" aria-label="${esc(label)}">${icon}</button>`;
+}
+
 function hay(entry) {
   const cat = catById(entry.category_id);
   return [
@@ -433,7 +476,7 @@ function renderCats() {
         c.id === "all"
           ? ""
           : `<span class="flag">${c.assistant_use ? tr("flag.assistOn") : tr("flag.assistOff")}</span>`;
-      return `<button type="button" class="pill${active}${skip}" data-cat="${esc(c.id)}">${esc(c.name)}${flag}</button>`;
+      return `<button type="button" class="pill${active}${skip}" data-cat="${esc(c.id)}">${colorDot(safeColor(c.color))}${esc(c.name)}${flag}</button>`;
     })
     .join("") +
     `<button type="button" class="pill" id="pill-add-cat">＋ ${tr("cat.add")}</button>`;
@@ -458,7 +501,7 @@ function renderSubs() {
     `<button type="button" class="chip${state.subId === "all" ? " active" : ""}" data-sub="all">${tr("common.all")}</button>`,
     ...list.map(
       (s) =>
-        `<button type="button" class="chip${state.subId === s.id ? " active" : ""}" data-sub="${esc(s.id)}">${esc(s.name)}</button>`
+        `<button type="button" class="chip${state.subId === s.id ? " active" : ""}" data-sub="${esc(s.id)}">${colorDot(safeColor(s.color))}${esc(s.name)}</button>`
     ),
     `<button type="button" class="chip" id="chip-add-sub">＋ ${tr("sub.addShort")}</button>`,
   ];
@@ -475,27 +518,72 @@ function renderSubs() {
 
 function renderList() {
   const list = filteredEntries();
+  const ctx = colorCtx();
   $("list-count").textContent = `（${list.length}）`;
   $("entry-list").innerHTML = list
     .map((e) => {
       const sel = e.id === state.selectedId ? " selected" : "";
       const arc = e.archived ? " archived" : "";
-      return `<button type="button" class="entry-item${sel}${arc}" data-id="${esc(e.id)}">
-        <div>
+      const col = effectiveColor(e, ctx);
+      return `<div class="entry-item${sel}${arc}${col ? " has-color" : ""}" role="button" tabindex="0" data-id="${esc(e.id)}" data-tag="${esc(e.tag)}"${col ? ` style="--c:${col}"` : ""}>
+        <div class="row-main">
           <div class="tag">${esc(e.tag)}</div>
           <div class="zh">${esc(e.zh || "")}</div>
+          <div class="sub">${esc(e.subcategory || e.category || "")}${e.archived ? (" · " + tr("common.archived")) : ""}</div>
         </div>
-        <div class="sub">${esc(e.subcategory || e.category || "")}${e.archived ? (" · " + tr("common.archived")) : ""}</div>
-      </button>`;
+        <div class="row-btns">
+          ${rowBtn("pos", "pos", tr("detail.addPos"), ICONS.plus)}
+          ${rowBtn("neg", "neg", tr("detail.addNeg"), ICONS.minus)}
+          ${rowBtn("edit", "", tr("common.edit"), ICONS.edit)}
+          ${rowBtn("details", "", tr("row.details"), ICONS.info)}
+        </div>
+      </div>`;
     })
     .join("") || `<p class="muted">${tr("list.empty")}</p>`;
-  $("entry-list").querySelectorAll("[data-id]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.selectedId = btn.getAttribute("data-id");
-      renderList();
-      renderDetail();
-    });
+  updateRowStates();
+}
+
+/* Highlight rows whose tag is already in the positive / negative prompt and keep button tooltips in sync. */
+function updateRowStates() {
+  const pos = new Set(state.positive.map((x) => x.tag));
+  const neg = new Set(state.negative.map((x) => x.tag));
+  document.querySelectorAll("#entry-list .entry-item").forEach((row) => {
+    const tag = row.getAttribute("data-tag");
+    const inPos = pos.has(tag);
+    const inNeg = neg.has(tag);
+    row.classList.toggle("in-pos", inPos);
+    row.classList.toggle("in-neg", inNeg);
+    const bp = row.querySelector('[data-act="pos"]');
+    const bn = row.querySelector('[data-act="neg"]');
+    if (bp) {
+      const label = inPos ? tr("row.removePos") : tr("detail.addPos");
+      bp.setAttribute("aria-pressed", inPos ? "true" : "false");
+      bp.title = label;
+      bp.setAttribute("aria-label", label);
+    }
+    if (bn) {
+      const label = inNeg ? tr("row.removeNeg") : tr("detail.addNeg");
+      bn.setAttribute("aria-pressed", inNeg ? "true" : "false");
+      bn.title = label;
+      bn.setAttribute("aria-label", label);
+    }
   });
+}
+
+function selectEntry(id) {
+  state.selectedId = id;
+  document.querySelectorAll("#entry-list .entry-item").forEach((row) => {
+    row.classList.toggle("selected", row.getAttribute("data-id") === id);
+  });
+  renderDetail();
+}
+
+function toggleIn(which, entry) {
+  const list = state[which];
+  const i = list.findIndex((x) => x.tag === entry.tag);
+  if (i >= 0) list.splice(i, 1);
+  else list.push({ tag: entry.tag, weight: entry.weight_hint ?? null });
+  renderBuilder();
 }
 
 function renderDetail() {
@@ -513,7 +601,7 @@ function renderDetail() {
   const weight = e.weight_hint ? `<span class="weight-hint">${tr("detail.weightHint")} ${esc(e.weight_hint)}</span>` : "";
   const assist = cat && !cat.assistant_use ? `<p class="muted">${tr("detail.assistSkipped")}</p>` : "";
   box.innerHTML = `
-    <p class="htag">${esc(e.tag)}${weight}</p>
+    <p class="htag">${colorDot(effectiveColor(e))}${esc(e.tag)}${weight}</p>
     <p class="hzh">${esc(e.zh || "")}</p>
     <p class="kv">${esc(e.category || "")} ／ ${esc(e.subcategory || tr("detail.noSub"))} · ${esc(e.source || "")}${e.archived ? (" · " + tr("common.archived")) : ""}</p>
     ${assist}
@@ -522,14 +610,8 @@ function renderDetail() {
     <div class="box"><h3>${tr("detail.fixes")}</h3><div>${esc(e.fixes || tr("common.none"))}</div></div>
     <div class="box"><h3>${tr("detail.negOf")}</h3><div>${negOf}</div></div>
     <div class="row-actions">
-      <button type="button" class="btn pos" id="d-add-pos">${tr("detail.addPos")}</button>
-      <button type="button" class="btn neg" id="d-add-neg">${tr("detail.addNeg")}</button>
-      <button type="button" class="btn" id="d-edit">${tr("common.edit")}</button>
       <button type="button" class="btn danger" id="d-archive">${e.archived ? tr("common.unarchive") : tr("common.archive")}</button>
     </div>`;
-  $("d-add-pos").addEventListener("click", () => addTo("positive", e));
-  $("d-add-neg").addEventListener("click", () => addTo("negative", e));
-  $("d-edit").addEventListener("click", () => openEntryEditor(e));
   $("d-archive").addEventListener("click", () => toggleArchive("entries", e.id));
   box.querySelectorAll("[data-pair]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -556,31 +638,58 @@ function formatPrompt(list) {
     .join(", ");
 }
 
-function renderBuilder() {
+function renderBuilder(opts) {
+  const keep = (opts && opts.keepText) || "";
   renderChipRow("pos-chips", state.positive, "pos", "positive");
   renderChipRow("neg-chips", state.negative, "neg", "negative");
-  $("pos-preview").value = formatPrompt(state.positive);
-  $("neg-preview").value = formatPrompt(state.negative);
+  if (keep !== "pos-preview") $("pos-preview").value = formatPrompt(state.positive);
+  if (keep !== "neg-preview") $("neg-preview").value = formatPrompt(state.negative);
+  updateRowStates();
+}
+
+function setWeight(which, i, raw) {
+  const arr = state[which];
+  if (!arr[i]) return;
+  const v = String(raw).trim();
+  const n = Number(v);
+  arr[i].weight = v === "" || !Number.isFinite(n) ? null : n;
+  renderBuilder();
+}
+
+function focusChip(which, i, selector) {
+  const el = document.querySelector(`#${which === "positive" ? "pos" : "neg"}-chips [data-i="${i}"]${selector || ""}`);
+  if (el) el.focus();
 }
 
 function renderChipRow(id, list, kind, which) {
   const el = $(id);
+  const ctx = colorCtx();
+  el.setAttribute("data-chips", which);
+  el.setAttribute("data-empty", tr("builder.empty"));
   el.innerHTML = list
-    .map(
-      (item, i) => `<span class="tagchip ${kind}">
-        <span>${esc(item.tag)}</span>
+    .map((item, i) => {
+      const found = entryByTag(item.tag);
+      const col = found ? effectiveColor(found, ctx) : "";
+      return `<span class="tagchip ${kind}" tabindex="0" data-which="${which}" data-i="${i}" title="${esc(tr("builder.dragTitle"))}"${col ? ` style="--c:${col}"` : ""}>
+        <span class="grip" aria-hidden="true"></span>
+        <span class="chip-label">${esc(item.tag)}</span>
         <input class="w" data-which="${which}" data-i="${i}" value="${esc(item.weight ?? "")}" title="${esc(tr("builder.weightTitle"))}" />
         <button type="button" data-del="${which}" data-i="${i}" title="${esc(tr("common.remove"))}">×</button>
-      </span>`
-    )
+      </span>`;
+    })
     .join("");
   el.querySelectorAll("input.w").forEach((inp) => {
-    inp.addEventListener("change", () => {
-      const arr = state[inp.getAttribute("data-which")];
-      const i = Number(inp.getAttribute("data-i"));
-      const v = inp.value.trim();
-      arr[i].weight = v === "" ? null : Number(v);
-      renderBuilder();
+    const w = inp.getAttribute("data-which");
+    const i = Number(inp.getAttribute("data-i"));
+    inp.addEventListener("change", () => setWeight(w, i, inp.value));
+    inp.addEventListener("keydown", (ev) => {
+      if (ev.key !== "ArrowUp" && ev.key !== "ArrowDown") return;
+      ev.preventDefault();
+      const cur = Number(inp.value);
+      const base = Number.isFinite(cur) && inp.value.trim() !== "" ? cur : 1;
+      const next = Math.max(0, Math.round((base + (ev.key === "ArrowUp" ? 0.1 : -0.1)) * 100) / 100);
+      setWeight(w, i, next === 1 ? "" : String(next));
+      focusChip(w, i, "input.w");
     });
   });
   el.querySelectorAll("[data-del]").forEach((btn) => {
@@ -588,6 +697,135 @@ function renderChipRow(id, list, kind, which) {
       const arr = state[btn.getAttribute("data-del")];
       arr.splice(Number(btn.getAttribute("data-i")), 1);
       renderBuilder();
+    });
+  });
+  el.querySelectorAll(".tagchip").forEach((chip) => {
+    chip.addEventListener("keydown", (ev) => {
+      if (ev.target !== chip || !ev.altKey || (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight")) return;
+      ev.preventDefault();
+      const i = Number(chip.getAttribute("data-i"));
+      const j = i + (ev.key === "ArrowLeft" ? -1 : 1);
+      const arr = state[which];
+      if (j < 0 || j >= arr.length) return;
+      const [item] = arr.splice(i, 1);
+      arr.splice(j, 0, item);
+      renderBuilder();
+      focusChip(which, j);
+    });
+  });
+}
+
+/* Drag to reorder chips (pointer events: works inside the desktop webview and in a browser).
+   Chips can also be dropped into the other prompt list. */
+let chipDrag = null;
+let chipDragJustEnded = false;
+
+function chipDropTarget(x, y) {
+  const under = document.elementFromPoint(x, y);
+  const box = under && under.closest ? under.closest("[data-chips]") : null;
+  if (!box) return null;
+  const which = box.getAttribute("data-chips");
+  const chips = Array.from(box.querySelectorAll(".tagchip"));
+  let index = chips.length;
+  let before = null;
+  for (let k = 0; k < chips.length; k++) {
+    const r = chips[k].getBoundingClientRect();
+    if (y < r.top || (y <= r.bottom && x < r.left + r.width / 2)) {
+      index = k;
+      before = chips[k];
+      break;
+    }
+  }
+  return { box, which, index, before };
+}
+
+function clearDropMarks() {
+  document.querySelectorAll(".drop-before").forEach((n) => n.classList.remove("drop-before"));
+  document.querySelectorAll(".drop-target").forEach((n) => n.classList.remove("drop-target"));
+}
+
+function endChipDrag() {
+  if (!chipDrag) return;
+  if (chipDrag.ghost) chipDrag.ghost.remove();
+  if (chipDrag.chip) chipDrag.chip.classList.remove("dragging");
+  document.body.classList.remove("chip-dragging");
+  clearDropMarks();
+  chipDrag = null;
+}
+
+function initChipDrag() {
+  document.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== 0 || !ev.target.closest) return;
+    const chip = ev.target.closest(".tagchip");
+    if (!chip || ev.target.closest("input, button")) return;
+    chipDrag = {
+      chip,
+      which: chip.getAttribute("data-which"),
+      i: Number(chip.getAttribute("data-i")),
+      x: ev.clientX,
+      y: ev.clientY,
+      active: false,
+      ghost: null,
+    };
+  });
+  document.addEventListener("pointermove", (ev) => {
+    if (!chipDrag) return;
+    if (!chipDrag.active) {
+      if (Math.hypot(ev.clientX - chipDrag.x, ev.clientY - chipDrag.y) < 5) return;
+      chipDrag.active = true;
+      chipDrag.chip.classList.add("dragging");
+      document.body.classList.add("chip-dragging");
+      const ghost = chipDrag.chip.cloneNode(true);
+      ghost.classList.add("chip-ghost");
+      ghost.removeAttribute("tabindex");
+      document.body.appendChild(ghost);
+      chipDrag.ghost = ghost;
+    }
+    chipDrag.ghost.style.left = ev.clientX + "px";
+    chipDrag.ghost.style.top = ev.clientY + "px";
+    clearDropMarks();
+    const target = chipDropTarget(ev.clientX, ev.clientY);
+    if (target) {
+      target.box.classList.add("drop-target");
+      if (target.before) target.before.classList.add("drop-before");
+    }
+  });
+  document.addEventListener("pointerup", (ev) => {
+    if (!chipDrag) return;
+    if (!chipDrag.active) {
+      chipDrag = null;
+      return;
+    }
+    const drag = chipDrag;
+    const target = chipDropTarget(ev.clientX, ev.clientY);
+    endChipDrag();
+    chipDragJustEnded = true;
+    setTimeout(() => { chipDragJustEnded = false; }, 0);
+    if (!target) return;
+    const src = state[drag.which];
+    const dst = state[target.which];
+    const item = src[drag.i];
+    if (!item) return;
+    if (target.which !== drag.which && dst.some((x) => x.tag === item.tag)) return;
+    let idx = target.index;
+    if (target.which === drag.which && idx > drag.i) idx -= 1;
+    src.splice(drag.i, 1);
+    dst.splice(idx, 0, item);
+    renderBuilder();
+  });
+  document.addEventListener("pointercancel", endChipDrag);
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && chipDrag) endChipDrag();
+  });
+  ["pos-chips", "neg-chips"].forEach((id) => {
+    $(id).addEventListener("click", (ev) => {
+      if (chipDragJustEnded || !ev.target.closest) return;
+      const label = ev.target.closest(".chip-label");
+      if (!label) return;
+      const chip = label.closest(".tagchip");
+      const item = state[chip.getAttribute("data-which")][Number(chip.getAttribute("data-i"))];
+      const found = item && entryByTag(item.tag);
+      if (found) selectEntry(found.id);
     });
   });
 }
@@ -797,6 +1035,13 @@ function openEntryEditor(existing) {
       </label>
       <label class="field"><span>${tr("entry.weight")}</span><input id="f-weight" value="${esc(e.weight_hint ?? "")}" /></label>
       <label class="field"><span>${tr("entry.source")}</span><input value="${esc(isNew ? "user" : e.source || "")}" disabled /></label>
+      <div class="field"><span>${tr("color.label")}</span>
+        <div class="color-field">
+          <input type="color" id="f-color" title="${esc(tr("color.pick"))}" value="${safeColor(e.color) || inheritedColor(e) || "#888888"}" />
+          <span id="f-color-state" class="muted"></span>
+          <button type="button" class="btn ghost" id="f-color-clear">${tr("color.clear")}</button>
+        </div>
+      </div>
       <label class="field full"><span>${tr("field.notes")}</span><textarea id="f-notes">${esc(e.notes)}</textarea></label>
       <label class="field full"><span>${tr("entry.pairs")}</span><input id="f-pairs" value="${esc((e.pairs_with || []).join(", "))}" /></label>
       <label class="field full"><span>${tr("detail.fixes")}</span><textarea id="f-fixes">${esc(e.fixes)}</textarea></label>
@@ -813,6 +1058,21 @@ function openEntryEditor(existing) {
   const refreshSubs = () => {
     $("f-sub").innerHTML = buildSubOpts($("f-cat").value);
   };
+  let colorVal = safeColor(e.color);
+  const refreshColorState = () => {
+    $("f-color-state").textContent = colorVal ? "" : tr("color.inherit");
+    $("f-color").classList.toggle("unset", !colorVal);
+  };
+  refreshColorState();
+  $("f-color").addEventListener("input", () => {
+    colorVal = safeColor($("f-color").value);
+    refreshColorState();
+  });
+  $("f-color-clear").addEventListener("click", () => {
+    colorVal = "";
+    $("f-color").value = inheritedColor({ category_id: $("f-cat").value, subcategory_id: $("f-sub").value }) || "#888888";
+    refreshColorState();
+  });
   $("f-cat").addEventListener("change", refreshSubs);
   $("f-new-cat").addEventListener("click", () => {
     promptNewCategory();
@@ -851,6 +1111,8 @@ function openEntryEditor(existing) {
     row.pairs_with = split($("f-pairs").value);
     row.negative_of = split($("f-negof").value);
     row.weight_hint = weightRaw === "" ? null : Number(weightRaw);
+    if (colorVal) row.color = colorVal;
+    else delete row.color;
     row.updated = today();
     if (isNew) {
       row.source = "user";
@@ -864,6 +1126,18 @@ function openEntryEditor(existing) {
   });
 }
 
+function colorCtl(kind, id, color) {
+  const c = safeColor(color);
+  return `<span class="color-ctl"><input type="color" class="${c ? "" : "unset"}" data-color="${kind}:${esc(id)}" value="${c || "#888888"}" title="${esc(tr("color.pick"))}" /><button type="button" class="icon-btn" data-color-clear="${kind}:${esc(id)}" title="${esc(tr("color.clear"))}" aria-label="${esc(tr("color.clear"))}">×</button></span>`;
+}
+
+function colorTarget(spec) {
+  const k = spec.indexOf(":");
+  const kind = spec.slice(0, k);
+  const id = spec.slice(k + 1);
+  return kind === "cat" ? catById(id) : (state.data.subcategories || []).find((s) => s.id === id);
+}
+
 function openCategoryManager() {
   const rows = cats(true)
     .map((c) => {
@@ -871,6 +1145,7 @@ function openCategoryManager() {
         .map(
           (s) => `<div class="muted" style="margin:4px 0 0 8px">
             <code>${esc(s.name)}</code>
+            ${colorCtl("sub", s.id, s.color)}
             ${s.archived ? tr("common.archivedParen") : ""}
             <button type="button" class="btn ghost" data-ren-sub="${esc(s.id)}">${tr("common.rename")}</button>
             <button type="button" class="btn ghost" data-arc-sub="${esc(s.id)}">${s.archived ? tr("common.unarchive") : tr("common.archive")}</button>
@@ -880,6 +1155,7 @@ function openCategoryManager() {
       return `<div class="cat-row ${c.archived ? "archived" : ""}">
         <header>
           <strong>${esc(c.name)}</strong>
+          ${colorCtl("cat", c.id, c.color)}
           <span class="muted">${esc(c.source || "")}${c.archived ? (" · " + tr("common.archived")) : ""}</span>
           <label class="check">
             <input type="checkbox" data-assist="${esc(c.id)}" ${c.assistant_use ? "checked" : ""} />
@@ -896,12 +1172,35 @@ function openCategoryManager() {
   openModal(`
     <h2>${tr("btn.cats")}</h2>
     <p class="helper">${tr("catmgr.helper")}</p>
+    <p class="helper">${tr("color.helper")}</p>
     ${rows || `<p class="muted">${tr("catmgr.none")}</p>`}
     <div class="modal-actions">
       <button type="button" class="btn primary" id="cm-add">${tr("catmgr.addTop")}</button>
       <button type="button" class="btn" id="cm-close">${tr("common.close")}</button>
     </div>
   `);
+  $("modal").querySelectorAll("input[data-color]").forEach((inp) => {
+    inp.addEventListener("change", () => {
+      const item = colorTarget(inp.getAttribute("data-color"));
+      if (!item) return;
+      item.color = safeColor(inp.value);
+      item.updated = today();
+      inp.classList.remove("unset");
+      scheduleSave();
+      renderAll();
+    });
+  });
+  $("modal").querySelectorAll("[data-color-clear]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const item = colorTarget(btn.getAttribute("data-color-clear"));
+      if (!item) return;
+      delete item.color;
+      item.updated = today();
+      scheduleSave();
+      openCategoryManager();
+      renderAll();
+    });
+  });
   $("modal").querySelectorAll("[data-assist]").forEach((inp) => {
     inp.addEventListener("change", () => {
       const c = catById(inp.getAttribute("data-assist"));
@@ -1361,14 +1660,46 @@ search.addEventListener("blur", () => {
   });
   $("btn-save-tpl").addEventListener("click", saveCurrentAsTemplate);
 
-  $("pos-preview").addEventListener("change", () => {
-    state.positive = parsePreview($("pos-preview").value);
-    renderBuilder();
+  // Text boxes and chips stay in two-way sync: typing updates the chips live, chip edits rewrite the text.
+  const syncTimers = {};
+  [["pos-preview", "positive"], ["neg-preview", "negative"]].forEach(([id, which]) => {
+    const ta = $(id);
+    ta.addEventListener("input", () => {
+      clearTimeout(syncTimers[id]);
+      syncTimers[id] = setTimeout(() => {
+        state[which] = parsePreview(ta.value);
+        renderBuilder({ keepText: id });
+      }, 150);
+    });
+    ta.addEventListener("change", () => {
+      clearTimeout(syncTimers[id]);
+      state[which] = parsePreview(ta.value);
+      renderBuilder();
+    });
   });
-  $("neg-preview").addEventListener("change", () => {
-    state.negative = parsePreview($("neg-preview").value);
-    renderBuilder();
+  $("entry-list").addEventListener("click", (ev) => {
+    const row = ev.target.closest ? ev.target.closest(".entry-item") : null;
+    if (!row) return;
+    const e = entryById(row.getAttribute("data-id"));
+    if (!e) return;
+    const btn = ev.target.closest("button[data-act]");
+    if (!btn) {
+      selectEntry(e.id);
+      return;
+    }
+    const act = btn.getAttribute("data-act");
+    if (act === "pos") toggleIn("positive", e);
+    else if (act === "neg") toggleIn("negative", e);
+    else if (act === "edit") openEntryEditor(e);
+    else if (act === "details") selectEntry(e.id);
   });
+  $("entry-list").addEventListener("keydown", (ev) => {
+    if ((ev.key === "Enter" || ev.key === " ") && ev.target.classList && ev.target.classList.contains("entry-item")) {
+      ev.preventDefault();
+      selectEntry(ev.target.getAttribute("data-id"));
+    }
+  });
+  initChipDrag();
 
   $("modal-back").addEventListener("click", (ev) => {
     if (ev.target === $("modal-back")) closeModal();
