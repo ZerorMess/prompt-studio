@@ -30,7 +30,7 @@ For development: `npm run dev`. Use the project-local `npx tauri`; a global inst
 
 Download `Prompt Studio_x.y.z_x64-setup.exe` from [Releases](https://github.com/ZerorMess/prompt-studio/releases). It installs for the current user only.
 
-After launch, the installed app checks for a new version. The version button in the top-right becomes **更新到 vX.Y.Z**; click it to download a signed update and restart. Nothing is installed until you confirm.
+After launch, the installed app checks for a new version. The version button in the top-right becomes highlighted when a signed update is ready. Click it to confirm; the same button then shows a fill bar and a `↓ 42%` label while the file downloads, or an indeterminate stripe if the size is unknown, then **Installing…**. If something goes wrong, the button shows a short error (full message in the tooltip) and a click retries. Nothing is installed until you confirm.
 
 - Your dictionary lives outside the install directory (default: `%APPDATA%\PromptStudio\data\`). To keep using an existing folder, run `scripts\set-data-root.ps1 -Path "your folder"`. Updates never touch that data.
 - Optional branding goes in `data\settings.json` (`title`, `subtitle`, `auto_update_check`). You do not need to change the program.
@@ -39,7 +39,7 @@ After launch, the installed app checks for a new version. The version button in 
 
 ## Using the app
 
-- **Header.** The brand sits on the left (the subtitle is in a tooltip). Search is the wide field in the middle — press `Ctrl+K` or `/` to focus it. **Manage** holds Categories, Characters and Templates; **Data** holds Import/Export JSON; language lives under the settings gear, and the version button stays compact (`v1.4.1`). The header does not wrap or overflow from 800px up.
+- **Header.** The brand sits on the left (the subtitle is in a tooltip). Search is the wide field in the middle — press `Ctrl+K` or `/` to focus it. **Manage** holds Categories, Characters and Templates; **Data** holds Import/Export JSON; language lives under the settings gear, and the version button stays compact (`v1.4.2`). The header does not wrap or overflow from 800px up.
 - **Entry rows (left panel).** Click a row to open its details in the middle panel (archive/unarchive lives there). Icon buttons on the row, with tooltips: add to / remove from the positive prompt, add to / remove from the negative prompt, and edit. Icon clicks do not also select the row. Rows already in the positive prompt get a green tint; rows in the negative prompt get a red tint; a row in both shows both. Arrow Up/Down moves between rows.
 - **Narrow windows.** Below 1024px the three panels stack as separate cards with sticky section headers. The entries list keeps a usable height and scrolls on its own, so it does not shrink to a couple of rows.
 - **Colors.** Categories, subcategories, and entries can each have a color. Set it in *Categories* (color swatch next to each name) or in the entry editor (*Color*). An entry without its own color uses its subcategory's color, then its category's. Colors show as a dot on the category bar, a stripe on list rows, and a stripe on prompt chips. The color is stored as an optional `"color": "#rrggbb"` field on the item in `dictionary.json`; the sample dictionary has none, and older versions simply ignore the field.

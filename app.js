@@ -268,6 +268,34 @@ function setStatus(kind, text) {
   const el = $("status");
   el.className = "status " + (kind || "");
   el.textContent = text;
+  el.title = text || "";
+}
+
+function getDesktopListen() {
+  const t = window.__TAURI__;
+  if (t && t.event && typeof t.event.listen === "function") return t.event.listen.bind(t.event);
+  return null;
+}
+
+function applyDownloadEvent(payload) {
+  const d = payload || {};
+  const u = state.updater || (state.updater = { version: "", latest: false });
+  const ev = d.event;
+  if (ev === "Started") {
+    u.phase = "downloading";
+    u.total = d.contentLength || null;
+    u.received = 0;
+  } else if (ev === "Progress") {
+    u.phase = "downloading";
+    if (d.contentLength) u.total = d.contentLength;
+    if (typeof d.received === "number") u.received = d.received;
+    else u.received = (u.received || 0) + (d.chunkLength || 0);
+  } else if (ev === "Finished") {
+    u.phase = "installing";
+  } else {
+    return;
+  }
+  renderUpdateBtn();
 }
 
 
@@ -346,6 +374,57 @@ function renderUpdateBtn() {
   const btn = $("btn-update");
   const u = state.updater;
   if (!btn || !u || btn.hidden) return;
+  const phase = u.phase || "idle";
+  btn.classList.remove("primary", "is-downloading", "is-installing", "is-error", "is-indeterminate");
+  btn.style.removeProperty("--update-pct");
+  btn.removeAttribute("aria-valuenow");
+  btn.removeAttribute("aria-valuemin");
+  btn.removeAttribute("aria-valuemax");
+  btn.removeAttribute("aria-busy");
+  if (btn.getAttribute("role") === "progressbar") btn.removeAttribute("role");
+
+  if (phase === "downloading") {
+    btn.classList.add("is-downloading");
+    btn.setAttribute("aria-busy", "true");
+    const total = u.total;
+    const rec = u.received || 0;
+    if (total && total > 0) {
+      const pct = Math.min(100, Math.max(0, Math.floor((rec / total) * 100)));
+      btn.style.setProperty("--update-pct", pct + "%");
+      const label = tr("update.progress", { percent: pct });
+      btn.textContent = label;
+      btn.title = tr("update.downloading") + " — " + label;
+      btn.setAttribute("aria-label", label);
+      btn.setAttribute("role", "progressbar");
+      btn.setAttribute("aria-valuemin", "0");
+      btn.setAttribute("aria-valuemax", "100");
+      btn.setAttribute("aria-valuenow", String(pct));
+    } else {
+      btn.classList.add("is-indeterminate");
+      const label = tr("update.downloading");
+      btn.textContent = label;
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+    }
+    return;
+  }
+  if (phase === "installing") {
+    btn.classList.add("is-installing");
+    btn.setAttribute("aria-busy", "true");
+    const label = tr("update.installing");
+    btn.textContent = label;
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    return;
+  }
+  if (phase === "error") {
+    btn.classList.add("is-error");
+    const short = tr("update.btnError");
+    btn.textContent = short;
+    btn.title = u.error || short;
+    btn.setAttribute("aria-label", u.error || short);
+    return;
+  }
   const ver = state.update ? state.update.version : u.version;
   btn.textContent = "v" + ver;
   if (state.update) {
@@ -358,7 +437,6 @@ function renderUpdateBtn() {
   const tip = u.latest ? tr("update.latest", { version: u.version }) : tr("update.titleCheck");
   btn.title = tip;
   btn.setAttribute("aria-label", tip);
-  btn.classList.remove("primary");
 }
 
 async function initUpdater() {
@@ -373,10 +451,17 @@ async function initUpdater() {
   btn.hidden = false;
   state.updater = { version, latest: false };
   renderUpdateBtn();
+  const listen = getDesktopListen();
+  if (listen) {
+    listen("updater-download", (ev) => applyDownloadEvent(ev && ev.payload)).catch(() => {});
+  }
   const check = async (silent) => {
-    btn.disabled = true;
+    if (state.updater.phase === "checking" || state.updater.phase === "downloading" || state.updater.phase === "installing") return;
+    state.updater.phase = "checking";
+    renderUpdateBtn();
     try {
       const r = await desktopInvoke("check_update");
+      state.updater.phase = "idle";
       if (r && r.available) {
         state.update = r;
       } else {
@@ -386,27 +471,62 @@ async function initUpdater() {
     } catch (err) {
       state.update = null;
       state.updater.latest = false;
-      if (!silent) setStatus("err", tr("update.checkFailed", { msg: err && err.message ? err.message : err }));
-    } finally {
-      btn.disabled = false;
+      if (!silent) {
+        state.updater.phase = "error";
+        state.updater.errorKind = "check";
+        state.updater.error = tr("update.checkFailed", { msg: err && err.message ? err.message : err });
+      } else {
+        state.updater.phase = "idle";
+      }
+    }
+    renderUpdateBtn();
+  };
+  const install = async () => {
+    if (!state.update) return;
+    const notes = state.update.notes ? "\n\n" + String(state.update.notes).slice(0, 600) : "";
+    if (!window.confirm(tr("update.confirm", { version: state.update.version }) + notes)) return;
+    state.updater.phase = "downloading";
+    state.updater.received = 0;
+    state.updater.total = null;
+    state.updater.error = "";
+    renderUpdateBtn();
+    try {
+      await desktopInvoke("install_update");
+      state.updater.phase = "installing";
+      renderUpdateBtn();
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      if (msg === "already_latest") {
+        state.update = null;
+        state.updater.latest = true;
+        state.updater.phase = "idle";
+      } else {
+        state.updater.phase = "error";
+        state.updater.errorKind = "install";
+        state.updater.error = tr("update.failed", { msg });
+      }
       renderUpdateBtn();
     }
   };
   btn.addEventListener("click", async () => {
+    const phase = state.updater.phase || "idle";
+    if (phase === "downloading" || phase === "installing" || phase === "checking") return;
+    if (phase === "error") {
+      const kind = state.updater.errorKind;
+      state.updater.phase = "idle";
+      state.updater.error = "";
+      if (kind === "install" && state.update) {
+        await install();
+        return;
+      }
+      await check(false);
+      return;
+    }
     if (!state.update) {
       await check(false);
       return;
     }
-    const notes = state.update.notes ? "\n\n" + String(state.update.notes).slice(0, 600) : "";
-    if (!window.confirm(tr("update.confirm", { version: state.update.version }) + notes)) return;
-    setStatus("busy", tr("update.installing"));
-    btn.disabled = true;
-    try {
-      await desktopInvoke("install_update");
-    } catch (err) {
-      btn.disabled = false;
-      setStatus("err", tr("update.failed", { msg: err && err.message ? err.message : err }));
-    }
+    await install();
   });
   if (!new URLSearchParams(location.search).has("selfcheck") && state.settings.auto_update_check !== false) {
     setTimeout(() => check(true), 3000);

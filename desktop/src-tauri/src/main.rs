@@ -6,7 +6,7 @@ mod http_api;
 use std::time::{Duration, Instant};
 
 use dictionary::{data_file, export_text, load, save};
-use tauri::{WebviewUrl, WebviewWindowBuilder};
+use tauri::{Emitter, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_updater::UpdaterExt;
 
 fn main() {
@@ -195,10 +195,62 @@ async fn check_update(app: tauri::AppHandle) -> Result<serde_json::Value, String
 async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
     let updater = app.updater().map_err(|e| e.to_string())?;
     let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
-        return Err("目前已是最新版".into());
+        return Err("already_latest".into());
     };
+    let received = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let h_chunk = app.clone();
+    let rec_chunk = received.clone();
+    let started_chunk = started.clone();
+    let h_done = app.clone();
+    let rec_done = received.clone();
     update
-        .download_and_install(|_chunk, _total| {}, || {})
+        .download_and_install(
+            move |chunk, total| {
+                let chunk = chunk as u64;
+                if started_chunk
+                    .compare_exchange(
+                        false,
+                        true,
+                        std::sync::atomic::Ordering::Relaxed,
+                        std::sync::atomic::Ordering::Relaxed,
+                    )
+                    .is_ok()
+                {
+                    let _ = h_chunk.emit(
+                        "updater-download",
+                        serde_json::json!({
+                            "event": "Started",
+                            "chunkLength": 0,
+                            "contentLength": total,
+                            "received": 0u64,
+                        }),
+                    );
+                }
+                let rec = rec_chunk.fetch_add(chunk, std::sync::atomic::Ordering::Relaxed) + chunk;
+                let _ = h_chunk.emit(
+                    "updater-download",
+                    serde_json::json!({
+                        "event": "Progress",
+                        "chunkLength": chunk,
+                        "contentLength": total,
+                        "received": rec,
+                    }),
+                );
+            },
+            move || {
+                let rec = rec_done.load(std::sync::atomic::Ordering::Relaxed);
+                let _ = h_done.emit(
+                    "updater-download",
+                    serde_json::json!({
+                        "event": "Finished",
+                        "chunkLength": 0,
+                        "contentLength": None::<u64>,
+                        "received": rec,
+                    }),
+                );
+            },
+        )
         .await
         .map_err(|e| e.to_string())?;
     app.restart();
