@@ -95,8 +95,8 @@ function applyStaticI18n() {
   document.title = s.title ? title : title === "Prompt Studio" ? title : title + " · Prompt Studio";
   const h = document.querySelector(".brand h1");
   if (h) h.textContent = title;
-  const sm = document.querySelector(".brand small");
-  if (sm) sm.textContent = subtitle;
+  const brand = document.querySelector(".brand");
+  if (brand) brand.setAttribute("title", subtitle);
   const sel = $("lang-select");
   if (sel) {
     if (!sel.options.length) {
@@ -144,19 +144,39 @@ function today() {
   return `${y}-${m}-${day}`;
 }
 
+function collationLocale() {
+  return ({ en: "en", ja: "ja", "zh-TW": "zh-Hant", "zh-CN": "zh-Hans", ko: "ko" }[state.lang]) || "en";
+}
+
+function localeTag() {
+  const meta = LANGS.find((l) => l.code === state.lang);
+  return (meta && meta.html) || "en";
+}
+
+function formatTime(d) {
+  const dt = d || new Date();
+  try {
+    return dt.toLocaleTimeString(localeTag(), { hour: "2-digit", minute: "2-digit", hour12: false });
+  } catch (err) {
+    const hh = String(dt.getHours()).padStart(2, "0");
+    const mm = String(dt.getMinutes()).padStart(2, "0");
+    return `${hh}:${mm}`;
+  }
+}
+
 function uid(prefix) {
   return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
 
 function cats(all = false) {
   const list = (state.data.categories || []).slice();
-  list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || String(a.name).localeCompare(String(b.name), "zh-Hant"));
+  list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || String(a.name).localeCompare(String(b.name), collationLocale()));
   return all ? list : list.filter((c) => state.showArchived || !c.archived);
 }
 
 function subs(categoryId, all = false) {
   const list = (state.data.subcategories || []).filter((s) => !categoryId || s.category_id === categoryId);
-  list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || String(a.name).localeCompare(String(b.name), "zh-Hant"));
+  list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || String(a.name).localeCompare(String(b.name), collationLocale()));
   return all ? list : list.filter((s) => state.showArchived || !s.archived);
 }
 
@@ -214,7 +234,6 @@ const ICONS = {
   plus: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>',
   minus: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8h10" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>',
   edit: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 13l.8-3.2L11 2.6l2.4 2.4-7.2 7.2L3 13z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" fill="none"/></svg>',
-  info: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M8 7.2V11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="5" r="0.95" fill="currentColor"/></svg>',
 };
 
 function rowBtn(act, cls, label, icon) {
@@ -327,14 +346,18 @@ function renderUpdateBtn() {
   const btn = $("btn-update");
   const u = state.updater;
   if (!btn || !u || btn.hidden) return;
+  const ver = state.update ? state.update.version : u.version;
+  btn.textContent = "v" + ver;
   if (state.update) {
-    btn.textContent = tr("update.available", { version: state.update.version });
-    btn.title = tr("update.titleInstall");
+    const label = tr("update.available", { version: state.update.version });
+    btn.title = tr("update.titleInstall") + " — " + label;
+    btn.setAttribute("aria-label", label);
     btn.classList.add("primary");
     return;
   }
-  btn.textContent = u.latest ? tr("update.latest", { version: u.version }) : "v" + u.version;
-  btn.title = tr("update.titleCheck");
+  const tip = u.latest ? tr("update.latest", { version: u.version }) : tr("update.titleCheck");
+  btn.title = tip;
+  btn.setAttribute("aria-label", tip);
   btn.classList.remove("primary");
 }
 
@@ -444,10 +467,7 @@ async function saveNow() {
     }
     if (!saved) throw new Error(lastSaveErr || tr("err.save"));
     state.saveState = "saved";
-    const t = new Date();
-    const hh = String(t.getHours()).padStart(2, "0");
-    const mm = String(t.getMinutes()).padStart(2, "0");
-    setStatus("ok", tr("status.saved", { time: `${hh}:${mm}` }));
+    setStatus("ok", tr("status.saved", { time: formatTime(new Date()) }));
     if (out.updated && state.data.meta) state.data.meta.updated = out.updated;
   } catch (err) {
     state.saveState = "error";
@@ -456,7 +476,20 @@ async function saveNow() {
 }
 
 /* ---------- render ---------- */
+function sanitizeFilters() {
+  if (!state.data) return;
+  if (state.catId !== "all" && !cats(true).some((c) => c.id === state.catId)) {
+    state.catId = "all";
+    state.subId = "all";
+  }
+  if (state.subId !== "all" && !subs(state.catId, true).some((s) => s.id === state.subId)) {
+    state.subId = "all";
+  }
+  if (state.selectedId && !entryById(state.selectedId)) state.selectedId = null;
+}
+
 function renderAll() {
+  sanitizeFilters();
   renderCats();
   renderSubs();
   renderList();
@@ -488,6 +521,16 @@ function renderCats() {
     });
   });
   $("pill-add-cat").addEventListener("click", () => promptNewCategory());
+  updateCatbarFade();
+}
+
+function updateCatbarFade() {
+  const wrap = $("catbar-wrap");
+  const bar = $("catbar");
+  if (!wrap || !bar) return;
+  const sl = bar.scrollLeft;
+  wrap.classList.toggle("has-left", sl > 2);
+  wrap.classList.toggle("has-right", sl + bar.clientWidth < bar.scrollWidth - 2);
 }
 
 function renderSubs() {
@@ -509,6 +552,9 @@ function renderSubs() {
   bar.querySelectorAll("[data-sub]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.subId = btn.getAttribute("data-sub");
+      // Re-render the bar so the active highlight follows the selection.
+      // renderList() alone updates the entries but would leave "All" highlighted.
+      renderSubs();
       renderList();
     });
   });
@@ -519,7 +565,7 @@ function renderSubs() {
 function renderList() {
   const list = filteredEntries();
   const ctx = colorCtx();
-  $("list-count").textContent = `（${list.length}）`;
+  $("list-count").textContent = tr("list.count", { n: list.length });
   $("entry-list").innerHTML = list
     .map((e) => {
       const sel = e.id === state.selectedId ? " selected" : "";
@@ -535,11 +581,10 @@ function renderList() {
           ${rowBtn("pos", "pos", tr("detail.addPos"), ICONS.plus)}
           ${rowBtn("neg", "neg", tr("detail.addNeg"), ICONS.minus)}
           ${rowBtn("edit", "", tr("common.edit"), ICONS.edit)}
-          ${rowBtn("details", "", tr("row.details"), ICONS.info)}
         </div>
       </div>`;
     })
-    .join("") || `<p class="muted">${tr("list.empty")}</p>`;
+    .join("") || `<p class="muted empty-state">${tr("list.empty")}</p>`;
   updateRowStates();
 }
 
@@ -590,7 +635,7 @@ function renderDetail() {
   const box = $("detail");
   const e = entryById(state.selectedId);
   if (!e) {
-    box.innerHTML = `<p class="empty">${tr("detail.empty")}</p>`;
+    box.innerHTML = `<p class="empty empty-state">${tr("detail.empty")}</p>`;
     return;
   }
   const cat = catById(e.category_id);
@@ -644,6 +689,14 @@ function renderBuilder(opts) {
   renderChipRow("neg-chips", state.negative, "neg", "negative");
   if (keep !== "pos-preview") $("pos-preview").value = formatPrompt(state.positive);
   if (keep !== "neg-preview") $("neg-preview").value = formatPrompt(state.negative);
+  const noPos = state.positive.length === 0;
+  const noNeg = state.negative.length === 0;
+  $("btn-copy-pos").disabled = noPos;
+  $("btn-clear-pos").disabled = noPos;
+  $("btn-copy-neg").disabled = noNeg;
+  $("btn-clear-neg").disabled = noNeg;
+  $("btn-copy-both").disabled = noPos && noNeg;
+  $("btn-save-tpl").disabled = noPos && noNeg;
   updateRowStates();
 }
 
@@ -834,7 +887,7 @@ function renderSelects() {
   const chars = (state.data.characters || []).filter((c) => state.showArchived || !c.archived);
   $("char-select").innerHTML =
     `<option value="">${tr("builder.selectChar")}</option>` +
-    chars.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}（${esc(c.age ?? 19)}）</option>`).join("");
+    chars.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}${tr("char.ageParen", { age: esc(c.age ?? 19) })}</option>`).join("");
   const tpls = (state.data.templates || []).filter((t) => state.showArchived || !t.archived);
   $("tpl-select").innerHTML =
     `<option value="">${tr("builder.selectTpl")}</option>` +
@@ -843,7 +896,7 @@ function renderSelects() {
 
 function addTo(which, entry) {
   const list = state[which];
-  if (list.some((x) => x.tag === entry.tag)) return;
+  if (list.some((x) => x.tag.toLowerCase() === String(entry.tag).toLowerCase())) return;
   list.push({ tag: entry.tag, weight: entry.weight_hint ?? null });
   renderBuilder();
 }
@@ -1026,7 +1079,7 @@ function openEntryEditor(existing) {
     <h2>${isNew ? tr("entry.new") : tr("entry.edit")}</h2>
     <div class="form-grid">
       <label class="field"><span>${tr("entry.tag")}</span><input id="f-tag" value="${esc(e.tag)}" /></label>
-      <label class="field"><span>${tr("entry.zh")}</span><input id="f-zh" value="${esc(e.zh)}" /></label>
+      <label class="field"><span>${tr("entry.zh")}</span><input id="f-zh" value="${esc(e.zh)}" placeholder="${esc(tr("entry.zhPlaceholder"))}" /></label>
       <label class="field"><span>${tr("entry.cat")}</span>
         <select id="f-cat">${catOpts}</select>
       </label>
@@ -1487,31 +1540,68 @@ function editCharacter(c) {
 function insertCharacter(id) {
   const c = (state.data.characters || []).find((x) => x.id === id);
   if (!c) return;
-  const front = [];
-  if (c.lora_trigger && String(c.lora_trigger).trim()) {
-    front.push({ tag: String(c.lora_trigger).trim(), weight: null });
-  }
+  const pos = [];
+  if (c.lora_trigger && String(c.lora_trigger).trim()) pos.push(String(c.lora_trigger).trim());
   const age = c.age ?? 19;
   const ageTag = `${age}-year-old adult woman`;
-  front.push({ tag: ageTag, weight: null });
+  pos.push(ageTag);
   (c.traits || []).forEach((t) => {
-    if (t && t !== ageTag) front.push({ tag: t, weight: null });
+    if (t && t !== ageTag) pos.push(String(t).trim());
   });
-  const exist = new Set(state.positive.map((x) => x.tag));
-  const add = front.filter((x) => !exist.has(x.tag));
-  state.positive = add.concat(state.positive);
+  // optional negative tags on the card (array or comma-separated text)
+  const rawNeg = c.negative;
+  const neg = (Array.isArray(rawNeg) ? rawNeg : String(rawNeg || "").split(/[,，]/))
+    .map((s) => String(s).trim())
+    .filter(Boolean);
+  // append after the existing prompt, skipping tags that are already present
+  const appendUnique = (which, tags) => {
+    const list = state[which];
+    const seen = new Set(list.map((x) => x.tag.toLowerCase()));
+    tags.forEach((tag) => {
+      const k = tag.toLowerCase();
+      if (!tag || seen.has(k)) return;
+      seen.add(k);
+      const found = entryByTag(tag);
+      list.push({ tag, weight: found ? (found.weight_hint ?? null) : null });
+    });
+  };
+  appendUnique("positive", pos);
+  appendUnique("negative", neg);
   renderBuilder();
 }
 
 /* ---------- modal / clipboard / import-export ---------- */
+let modalPrevFocus = null;
+
 function openModal(html) {
+  hideMenus();
+  modalPrevFocus = document.activeElement;
   $("modal").innerHTML = html;
   $("modal-back").classList.remove("hidden");
+  const heading = $("modal").querySelector("h2");
+  if (heading) {
+    heading.id = "modal-title";
+    $("modal-back").setAttribute("aria-labelledby", "modal-title");
+  }
+  const focusable = $("modal").querySelector("input:not([disabled]), select, textarea, button, [tabindex]:not([tabindex='-1'])");
+  if (focusable) {
+    try { focusable.focus(); } catch (err) {}
+  }
 }
 
 function closeModal() {
   $("modal-back").classList.add("hidden");
   $("modal").innerHTML = "";
+  const prev = modalPrevFocus;
+  modalPrevFocus = null;
+  if (prev && typeof prev.focus === "function") {
+    try { prev.focus(); } catch (err) {}
+  }
+}
+
+function modalFocusables() {
+  return Array.from($("modal").querySelectorAll("a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex='-1'])"))
+    .filter((el) => el.offsetParent !== null);
 }
 
 async function copyText(text) {
@@ -1556,6 +1646,47 @@ async function importJsonFile(file) {
   }
 }
 
+/* ---------- header menus ---------- */
+function hideMenus(except) {
+  document.querySelectorAll(".menu-pop").forEach((pop) => {
+    if (pop === except) return;
+    pop.hidden = true;
+    const menu = pop.closest(".menu");
+    if (menu) menu.classList.remove("open");
+    const btn = menu && menu.querySelector("[aria-expanded]");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+  });
+}
+
+function toggleMenu(btn, pop) {
+  const open = pop.hidden;
+  hideMenus(open ? pop : null);
+  if (open) {
+    pop.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    if (btn.parentElement) btn.parentElement.classList.add("open");
+  }
+}
+
+function bindMenu(btnId, popId) {
+  const btn = $(btnId);
+  const pop = $(popId);
+  if (!btn || !pop) return;
+  btn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    ev.preventDefault();
+    toggleMenu(btn, pop);
+  });
+  pop.addEventListener("click", (ev) => ev.stopPropagation());
+}
+
+function isTypingTarget(el) {
+  if (!el) return false;
+  const tag = (el.tagName || "").toLowerCase();
+  if (tag === "input" || tag === "textarea" || tag === "select") return true;
+  return !!el.isContentEditable;
+}
+
 /* ---------- events ---------- */
 function bindEvents() {
   const search = $("search");
@@ -1597,21 +1728,29 @@ function bindEvents() {
       state.typeaheadIndex = -1;
     }
   });
-search.addEventListener("blur", () => {
+  search.addEventListener("blur", () => {
     setTimeout(() => {
       closeTypeahead();
     }, 150);
   });
+  bindMenu("btn-manage", "pop-manage");
+  bindMenu("btn-data", "pop-data");
+  bindMenu("btn-settings", "pop-settings");
+  document.addEventListener("click", () => hideMenus());
+  const catbar = $("catbar");
+  if (catbar) catbar.addEventListener("scroll", updateCatbarFade, { passive: true });
+  window.addEventListener("resize", updateCatbarFade);
 
   $("show-archived").addEventListener("change", (ev) => {
     state.showArchived = ev.target.checked;
     renderAll();
   });
   $("btn-add-entry").addEventListener("click", () => openEntryEditor(null));
-  $("btn-cats").addEventListener("click", openCategoryManager);
-  $("btn-chars").addEventListener("click", openCharacterManager);
-  $("btn-tpls").addEventListener("click", openTemplateManager);
+  $("btn-cats").addEventListener("click", () => { hideMenus(); openCategoryManager(); });
+  $("btn-chars").addEventListener("click", () => { hideMenus(); openCharacterManager(); });
+  $("btn-tpls").addEventListener("click", () => { hideMenus(); openTemplateManager(); });
   $("btn-export").addEventListener("click", async () => {
+    hideMenus();
     if (isDesktopBridge()) {
       try {
         const text = await desktopInvoke("export_dictionary_text");
@@ -1629,7 +1768,7 @@ search.addEventListener("blur", () => {
     }
     window.location.href = "/api/export";
   });
-  $("btn-import").addEventListener("click", () => $("import-file").click());
+  $("btn-import").addEventListener("click", () => { hideMenus(); $("import-file").click(); });
   $("import-file").addEventListener("change", (ev) => {
     const file = ev.target.files && ev.target.files[0];
     ev.target.value = "";
@@ -1687,16 +1826,26 @@ search.addEventListener("blur", () => {
       selectEntry(e.id);
       return;
     }
+    ev.stopPropagation();
     const act = btn.getAttribute("data-act");
     if (act === "pos") toggleIn("positive", e);
     else if (act === "neg") toggleIn("negative", e);
     else if (act === "edit") openEntryEditor(e);
-    else if (act === "details") selectEntry(e.id);
   });
   $("entry-list").addEventListener("keydown", (ev) => {
-    if ((ev.key === "Enter" || ev.key === " ") && ev.target.classList && ev.target.classList.contains("entry-item")) {
+    const row = ev.target.classList && ev.target.classList.contains("entry-item") ? ev.target : null;
+    if (!row) return;
+    if (ev.key === "Enter" || ev.key === " ") {
       ev.preventDefault();
-      selectEntry(ev.target.getAttribute("data-id"));
+      selectEntry(row.getAttribute("data-id"));
+      return;
+    }
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault();
+      const rows = Array.from(document.querySelectorAll("#entry-list .entry-item"));
+      const i = rows.indexOf(row);
+      const next = rows[i + (ev.key === "ArrowDown" ? 1 : -1)];
+      if (next) next.focus();
     }
   });
   initChipDrag();
@@ -1705,7 +1854,52 @@ search.addEventListener("blur", () => {
     if (ev.target === $("modal-back")) closeModal();
   });
   document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && !$("modal-back").classList.contains("hidden")) closeModal();
+    const modalOpen = $("modal-back") && !$("modal-back").classList.contains("hidden");
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+      ev.preventDefault();
+      hideMenus();
+      const s = $("search");
+      if (s) { s.focus(); s.select(); }
+      return;
+    }
+    if (ev.key === "/" && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !isTypingTarget(ev.target)) {
+      ev.preventDefault();
+      hideMenus();
+      const s = $("search");
+      if (s) s.focus();
+      return;
+    }
+    if (ev.key === "Escape") {
+      if (document.querySelector(".menu-pop:not([hidden])")) {
+        ev.preventDefault();
+        hideMenus();
+        return;
+      }
+      const box = $("typeahead");
+      if (box && !box.hidden) {
+        ev.preventDefault();
+        closeTypeahead();
+        return;
+      }
+      if (modalOpen) {
+        ev.preventDefault();
+        closeModal();
+      }
+      return;
+    }
+    if (ev.key === "Tab" && modalOpen) {
+      const list = modalFocusables();
+      if (!list.length) return;
+      const first = list[0];
+      const last = list[list.length - 1];
+      if (ev.shiftKey && document.activeElement === first) {
+        ev.preventDefault();
+        last.focus();
+      } else if (!ev.shiftKey && document.activeElement === last) {
+        ev.preventDefault();
+        first.focus();
+      }
+    }
   });
 }
 

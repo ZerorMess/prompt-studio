@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "提示詞工作室",
-    "description": "本機提示詞字典與組詞工具的範例詞庫（一般繪圖／動畫，不含成人條目）。若沒有 data/dictionary.json，程式會載入本檔；第一次儲存會寫成 dictionary.json，此範例可保留不動。",
+    "title": "Prompt Studio",
+    "description": "Sample dictionary for the local prompt builder (general still-image and animation tags; no adult entries). Loaded when data/dictionary.json is missing. The first save writes dictionary.json; this sample file can stay as it is.",
     "version": "1.0",
     "updated": "2026-12-03",
     "default_age": 19
@@ -13,7 +13,7 @@
       "assistant_use": true,
       "source": "seed",
       "order": 1,
-      "notes": "靜態插畫常用的標籤（品質、外貌、服裝、表情、姿勢）。",
+      "notes": "Common tags for still illustrations (quality, appearance, clothing, expression, pose).",
       "updated": "2026-12-03",
       "archived": false
     },
@@ -23,7 +23,7 @@
       "assistant_use": true,
       "source": "seed",
       "order": 2,
-      "notes": "動畫／影片提示詞常用的動作、光線與時間順序寫法。部分模型沒有負向欄，只寫你希望出現的畫面。",
+      "notes": "Motion, lighting, and timing phrasing for animation / video prompts. Some models have no negative field — write only what you want on screen.",
       "updated": "2026-12-03",
       "archived": false
     },
@@ -33,7 +33,7 @@
       "assistant_use": true,
       "source": "seed",
       "order": 3,
-      "notes": "同一角色的角度與構圖變化，適合做一組參考圖。",
+      "notes": "Angle and composition variations of the same character, useful as a reference set.",
       "updated": "2026-12-03",
       "archived": false
     },
@@ -43,7 +43,7 @@
       "assistant_use": true,
       "source": "seed",
       "order": 4,
-      "notes": "畫質與解剖常見問題的負向詞。若所用模型沒有負向欄，請不要把這些詞寫進正向提示。",
+      "notes": "Negative tags for common quality and anatomy issues. If your model has no negative field, do not put these words in the positive prompt.",
       "updated": "2026-12-03",
       "archived": false
     },
@@ -53,7 +53,7 @@
       "assistant_use": true,
       "source": "seed",
       "order": 5,
-      "notes": "鏡頭、構圖、光線與場景，靜圖與動畫都可用。",
+      "notes": "Camera, composition, lighting, and scene tags. Usable in both stills and animation.",
       "updated": "2026-12-03",
       "archived": false
     }
@@ -184,18 +184,18 @@
     {
       "id": "e_masterpiece",
       "tag": "masterpiece",
-      "zh": "傑作（品質起手）",
+      "zh": "Masterpiece (quality starter)",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "品質",
       "subcategory_id": "sub_quality",
-      "notes": "靜圖品質起手，通常放在最前面。",
+      "notes": "Still-image quality starter; usually placed first.",
       "pairs_with": [
         "best quality",
         "very aesthetic",
         "absurdres"
       ],
-      "fixes": "畫質仍髒或糊，補 newest, highres；不要把品質詞放到句子中間。",
+      "fixes": "If the image still looks dirty or soft, add newest, highres. Do not put quality tags in the middle of a sentence.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -205,17 +205,17 @@
     {
       "id": "e_best_quality",
       "tag": "best quality",
-      "zh": "最佳品質",
+      "zh": "Best quality",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "品質",
       "subcategory_id": "sub_quality",
-      "notes": "和 masterpiece 一組使用。",
+      "notes": "Use together with masterpiece.",
       "pairs_with": [
         "masterpiece",
         "very aesthetic"
       ],
-      "fixes": "單獨使用力道不夠，請搭配品質起手式。",
+      "fixes": "Weak on its own; pair it with the quality starters.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -225,12 +225,12 @@
     {
       "id": "e_very_aesthetic",
       "tag": "very aesthetic",
-      "zh": "很有美感",
+      "zh": "Very aesthetic",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "品質",
       "subcategory_id": "sub_quality",
-      "notes": "常見的審美強化標籤。",
+      "notes": "A common tag for a stronger aesthetic.",
       "pairs_with": [
         "masterpiece",
         "best quality"
@@ -245,17 +245,17 @@
     {
       "id": "e_absurdres",
       "tag": "absurdres",
-      "zh": "極高解析",
+      "zh": "Very high resolution",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "品質",
       "subcategory_id": "sub_quality",
-      "notes": "提高細節與清晰度。",
+      "notes": "Increases detail and sharpness.",
       "pairs_with": [
         "masterpiece",
         "highres"
       ],
-      "fixes": "出現過銳或雜訊時可拿掉，改留 highres。",
+      "fixes": "If the result looks over-sharpened or noisy, drop it and keep highres.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -265,16 +265,16 @@
     {
       "id": "e_newest",
       "tag": "newest",
-      "zh": "偏新資料風格",
+      "zh": "Newer-data style",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "品質",
       "subcategory_id": "sub_quality",
-      "notes": "讓模型偏向較新的畫風與標籤習慣。",
+      "notes": "Biases the model toward more recent styles and tag habits.",
       "pairs_with": [
         "masterpiece"
       ],
-      "fixes": "若角色畫風飄走，可先拿掉試一張。",
+      "fixes": "If the character style drifts, try a pass without this tag.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -284,12 +284,12 @@
     {
       "id": "e_highres",
       "tag": "highres",
-      "zh": "高解析",
+      "zh": "High resolution",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "品質",
       "subcategory_id": "sub_quality",
-      "notes": "次於 absurdres 的清晰度標籤。",
+      "notes": "A sharpness tag a step below absurdres.",
       "pairs_with": [
         "absurdres"
       ],
@@ -303,14 +303,14 @@
     {
       "id": "e_1girl",
       "tag": "1girl",
-      "zh": "一名女性",
+      "zh": "One girl",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "品質",
       "subcategory_id": "sub_quality",
-      "notes": "畫面主體為一名女性。人數標籤請與實際構圖一致。",
+      "notes": "The main subject is one girl. Keep the count tag consistent with the actual composition.",
       "pairs_with": [],
-      "fixes": "跳出第二個女性時改 1girl, solo，或負向加 extra girls。",
+      "fixes": "If a second girl appears, use 1girl, solo, or add extra girls to the negative.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -320,16 +320,16 @@
     {
       "id": "e_solo",
       "tag": "solo",
-      "zh": "單人",
+      "zh": "Solo",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "品質",
       "subcategory_id": "sub_quality",
-      "notes": "畫面只有一個角色時使用。多人場不要加。",
+      "notes": "Use when there is only one character. Do not add it to group scenes.",
       "pairs_with": [
         "1girl"
       ],
-      "fixes": "多人場面仍出現被裁掉的人，改用 multiple boys 並拿掉 solo。",
+      "fixes": "If cropped extra people still appear in a group scene, use the matching count tags and drop solo.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -339,17 +339,17 @@
     {
       "id": "e_long_hair",
       "tag": "long hair",
-      "zh": "長髮",
+      "zh": "Long hair",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "最常用髮長。請和髮色、髮型一起寫。",
+      "notes": "The most common hair length. Write it with hair color and hairstyle.",
       "pairs_with": [
         "sidelocks",
         "bangs"
       ],
-      "fixes": "變成中長或被衣服吃掉時，可改 very long hair。",
+      "fixes": "If it comes out medium or gets lost in the clothes, try very long hair.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -359,14 +359,14 @@
     {
       "id": "e_short_hair",
       "tag": "short hair",
-      "zh": "短髮",
+      "zh": "Short hair",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "短髮角色使用，不要同時寫 long hair。",
+      "notes": "For short-haired characters. Do not write long hair at the same time.",
       "pairs_with": [],
-      "fixes": "容易長回來，可在負向加 long hair。",
+      "fixes": "If the hair grows back, add long hair to the negative.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -376,16 +376,16 @@
     {
       "id": "e_very_long_hair",
       "tag": "very long hair",
-      "zh": "超長髮",
+      "zh": "Very long hair",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "髮尾過腰、過臀時使用。",
+      "notes": "Use when the hair reaches past the waist or hips.",
       "pairs_with": [
         "long hair"
       ],
-      "fixes": "容易和身體、背景糊在一起，可加 hair flow 或簡化背景。",
+      "fixes": "It can blend into the body or background; try simplifying the background.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -395,16 +395,16 @@
     {
       "id": "e_twintails",
       "tag": "twintails",
-      "zh": "雙馬尾（一般高度）",
+      "zh": "Twintails (usual height)",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "綁在側上或耳側的雙馬尾。低雙馬尾請用 low twintails。",
+      "notes": "Twintails tied at the sides or by the ears. For a low pair, use low twintails.",
       "pairs_with": [
         "hair ribbon"
       ],
-      "fixes": "位置偏高或偏低時，改明確寫 high twintails 或 low twintails。",
+      "fixes": "If the placement is too high or too low, write high twintails or low twintails explicitly.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -414,17 +414,17 @@
     {
       "id": "e_low_twintails",
       "tag": "low twintails",
-      "zh": "低雙馬尾",
+      "zh": "Low twintails",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "綁在較低位置的雙馬尾，和一般 twintails 不同。",
+      "notes": "Twintails tied lower than usual; different from plain twintails.",
       "pairs_with": [
         "twintails",
         "hair ribbon"
       ],
-      "fixes": "常被畫成高雙馬尾，可負向加 high twintail, high ponytail。",
+      "fixes": "Often drawn as high twintails; you can add high twintail, high ponytail to the negative.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -434,12 +434,12 @@
     {
       "id": "e_ponytail",
       "tag": "ponytail",
-      "zh": "馬尾",
+      "zh": "Ponytail",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "單側或腦後一束。",
+      "notes": "A single tail, to one side or at the back of the head.",
       "pairs_with": [
         "sidelocks"
       ],
@@ -453,16 +453,16 @@
     {
       "id": "e_side_ponytail",
       "tag": "side ponytail",
-      "zh": "側馬尾",
+      "zh": "Side ponytail",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "綁在一側的馬尾。",
+      "notes": "A ponytail tied on one side.",
       "pairs_with": [
         "ponytail"
       ],
-      "fixes": "容易畫成雙馬尾，負向加 twintails。",
+      "fixes": "Easy to draw as twintails; add twintails to the negative.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -472,17 +472,17 @@
     {
       "id": "e_sidelocks",
       "tag": "sidelocks",
-      "zh": "鬢髮／側髮縷",
+      "zh": "Sidelocks",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "臉兩側垂下的髮縷。若角色有固定鬢髮，請寫進角色卡。",
+      "notes": "Locks of hair hanging beside the face. If the character always has them, put this on the character card.",
       "pairs_with": [
         "long hair",
         "bangs"
       ],
-      "fixes": "常被省略，可寫 (sidelocks:1.1) 或在角色卡重申。",
+      "fixes": "Often omitted; try (sidelocks:1.1) or repeat it on the character card.",
       "negative_of": [],
       "weight_hint": 1.1,
       "source": "seed",
@@ -492,16 +492,16 @@
     {
       "id": "e_ahoge",
       "tag": "ahoge",
-      "zh": "呆毛",
+      "zh": "Ahoge",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "頭頂一撮翹髮。有就鎖進角色卡。",
+      "notes": "A small tuft of hair sticking up from the crown. Lock it on the character card if the character has one.",
       "pairs_with": [
         "long hair"
       ],
-      "fixes": "容易消失，可微加權 (ahoge:1.1)。",
+      "fixes": "Tends to disappear; a slight weight such as (ahoge:1.1) can help.",
       "negative_of": [],
       "weight_hint": 1.1,
       "source": "seed",
@@ -511,12 +511,12 @@
     {
       "id": "e_bangs",
       "tag": "bangs",
-      "zh": "劉海",
+      "zh": "Bangs",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "一般劉海。",
+      "notes": "Ordinary bangs.",
       "pairs_with": [
         "blunt bangs",
         "sidelocks"
@@ -531,16 +531,16 @@
     {
       "id": "e_blunt_bangs",
       "tag": "blunt bangs",
-      "zh": "齊劉海",
+      "zh": "Blunt bangs",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "平切、蓋住額頭的劉海。",
+      "notes": "Straight-cut bangs that cover the forehead.",
       "pairs_with": [
         "bangs"
       ],
-      "fixes": "變成斜劉海時，負向加 parted bangs。",
+      "fixes": "If they become parted, add parted bangs to the negative.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -550,12 +550,12 @@
     {
       "id": "e_hair_ornament",
       "tag": "hair ornament",
-      "zh": "髮飾（統稱）",
+      "zh": "Hair ornament (generic)",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "有特定飾品時改寫具體名稱。",
+      "notes": "If there is a specific accessory, write its name instead.",
       "pairs_with": [
         "hair ribbon"
       ],
@@ -569,12 +569,12 @@
     {
       "id": "e_hair_ribbon",
       "tag": "hair ribbon",
-      "zh": "髮帶",
+      "zh": "Hair ribbon",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "雙馬尾、馬尾常搭配。",
+      "notes": "Often paired with twintails or a ponytail.",
       "pairs_with": [
         "twintails",
         "low twintails"
@@ -589,14 +589,14 @@
     {
       "id": "e_blonde_hair",
       "tag": "blonde hair",
-      "zh": "金髮",
+      "zh": "Blonde hair",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "髮色只寫一種主色，除非是雙色髮。",
+      "notes": "Write only one main hair color unless the hair is actually two-tone.",
       "pairs_with": [],
-      "fixes": "和膚色、光衝突時可再指定黃金色調如 golden blonde hair。",
+      "fixes": "If it clashes with skin tone or lighting, you can specify a shade such as golden blonde hair.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -606,7 +606,7 @@
     {
       "id": "e_black_hair",
       "tag": "black hair",
-      "zh": "黑髮",
+      "zh": "Black hair",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
@@ -623,14 +623,14 @@
     {
       "id": "e_white_hair",
       "tag": "white hair",
-      "zh": "白髮",
+      "zh": "White hair",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "普通形態不要和角色原設定衝突。其他形態的髮色請分開管理。",
+      "notes": "Do not let it fight the character's default look in the normal form. Manage other forms separately.",
       "pairs_with": [],
-      "fixes": "容易畫成銀或灰，可寫 (white hair:1.15)。",
+      "fixes": "Can come out silver or gray; try (white hair:1.15).",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -640,7 +640,7 @@
     {
       "id": "e_pink_hair",
       "tag": "pink hair",
-      "zh": "粉髮",
+      "zh": "Pink hair",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
@@ -657,7 +657,7 @@
     {
       "id": "e_red_hair",
       "tag": "red hair",
-      "zh": "紅髮",
+      "zh": "Red hair",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
@@ -674,7 +674,7 @@
     {
       "id": "e_blue_hair",
       "tag": "blue hair",
-      "zh": "藍髮",
+      "zh": "Blue hair",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
@@ -691,12 +691,12 @@
     {
       "id": "e_blue_eyes",
       "tag": "blue eyes",
-      "zh": "藍眼",
+      "zh": "Blue eyes",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "瞳色只寫一種，除非是異色瞳。",
+      "notes": "Write only one eye color unless the character has heterochromia.",
       "pairs_with": [
         "eyeshadow"
       ],
@@ -710,7 +710,7 @@
     {
       "id": "e_red_eyes",
       "tag": "red eyes",
-      "zh": "紅眼",
+      "zh": "Red eyes",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
@@ -729,7 +729,7 @@
     {
       "id": "e_green_eyes",
       "tag": "green eyes",
-      "zh": "綠眼",
+      "zh": "Green eyes",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
@@ -746,7 +746,7 @@
     {
       "id": "e_amber_eyes",
       "tag": "amber eyes",
-      "zh": "琥珀色眼睛",
+      "zh": "Amber eyes",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
@@ -763,7 +763,7 @@
     {
       "id": "e_purple_eyes",
       "tag": "purple eyes",
-      "zh": "紫眼",
+      "zh": "Purple eyes",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
@@ -780,14 +780,14 @@
     {
       "id": "e_heterochromia",
       "tag": "heterochromia",
-      "zh": "異色瞳",
+      "zh": "Heterochromia",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "請同時寫出左、右眼顏色，例如 red eyes, blue eyes, heterochromia。",
+      "notes": "Also write both eye colors, e.g. red eyes, blue eyes, heterochromia.",
       "pairs_with": [],
-      "fixes": "兩眼被畫成同色時，把兩個顏色分別加權。",
+      "fixes": "If both eyes come out the same color, weight the two colors separately.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -797,12 +797,12 @@
     {
       "id": "e_eyeliner",
       "tag": "eyeliner",
-      "zh": "眼線",
+      "zh": "Eyeliner",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "眼妝細節，特寫時很有用。",
+      "notes": "Eye-makeup detail; useful in close-ups.",
       "pairs_with": [
         "eyeshadow",
         "long eyelashes"
@@ -817,16 +817,16 @@
     {
       "id": "e_eyeshadow",
       "tag": "eyeshadow",
-      "zh": "眼影",
+      "zh": "Eyeshadow",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "可再加顏色，例如 red eyeshadow。",
+      "notes": "You can add a color, e.g. red eyeshadow.",
       "pairs_with": [
         "eyeliner"
       ],
-      "fixes": "全臉髒髒的時，改只在 close-up 加。",
+      "fixes": "If the whole face looks muddy, add it only on a close-up.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -836,12 +836,12 @@
     {
       "id": "e_long_eyelashes",
       "tag": "long eyelashes",
-      "zh": "長睫毛",
+      "zh": "Long eyelashes",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "髮型髮色與眼",
       "subcategory_id": "sub_hair",
-      "notes": "臉部特寫補強。",
+      "notes": "A face close-up reinforcement.",
       "pairs_with": [],
       "fixes": "",
       "negative_of": [],
@@ -853,12 +853,12 @@
     {
       "id": "e_dress",
       "tag": "dress",
-      "zh": "洋裝／連身裙",
+      "zh": "Dress",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "服裝與飾品",
       "subcategory_id": "sub_clothes",
-      "notes": "再加顏色與材質更穩，例如 white dress, silk dress。",
+      "notes": "More stable if you also add a color and material, e.g. white dress, silk dress.",
       "pairs_with": [],
       "fixes": "",
       "negative_of": [],
@@ -870,7 +870,7 @@
     {
       "id": "e_skirt",
       "tag": "skirt",
-      "zh": "裙子",
+      "zh": "Skirt",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "服裝與飾品",
@@ -887,12 +887,12 @@
     {
       "id": "e_kimono",
       "tag": "kimono",
-      "zh": "和服",
+      "zh": "Kimono",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "服裝與飾品",
       "subcategory_id": "sub_clothes",
-      "notes": "可再寫 sash、obi。浴衣用 yukata。",
+      "notes": "You can also write sash or obi. Use yukata for a yukata.",
       "pairs_with": [],
       "fixes": "",
       "negative_of": [],
@@ -904,7 +904,7 @@
     {
       "id": "e_earrings",
       "tag": "earrings",
-      "zh": "耳環",
+      "zh": "Earrings",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "服裝與飾品",
@@ -921,7 +921,7 @@
     {
       "id": "e_necklace",
       "tag": "necklace",
-      "zh": "項鍊",
+      "zh": "Necklace",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "服裝與飾品",
@@ -938,17 +938,17 @@
     {
       "id": "e_smile",
       "tag": "smile",
-      "zh": "微笑",
+      "zh": "Smile",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "表情",
       "subcategory_id": "sub_expr",
-      "notes": "基本表情。可再加 soft smile 或 grin。",
+      "notes": "A basic expression. You can add soft smile or grin.",
       "pairs_with": [
         "blush",
         "looking at viewer"
       ],
-      "fixes": "笑不出來或變成痛苦表情時，負向加 crying, sad, wince, pain。",
+      "fixes": "If the smile fails or turns pained, add crying, sad, wince, pain to the negative.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -958,12 +958,12 @@
     {
       "id": "e_open_mouth",
       "tag": "open mouth",
-      "zh": "張嘴",
+      "zh": "Open mouth",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "表情",
       "subcategory_id": "sub_expr",
-      "notes": "張嘴。說話、驚訝或喘氣時使用。",
+      "notes": "For speaking, surprise, or catching breath.",
       "pairs_with": [],
       "fixes": "",
       "negative_of": [],
@@ -975,12 +975,12 @@
     {
       "id": "e_closed_mouth",
       "tag": "closed mouth",
-      "zh": "閉嘴",
+      "zh": "Closed mouth",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "表情",
       "subcategory_id": "sub_expr",
-      "notes": "差分常用。不要和 open mouth 同時出。",
+      "notes": "Useful in variations. Do not combine with open mouth.",
       "pairs_with": [],
       "fixes": "",
       "negative_of": [],
@@ -992,16 +992,16 @@
     {
       "id": "e_blush",
       "tag": "blush",
-      "zh": "臉紅",
+      "zh": "Blush",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "表情",
       "subcategory_id": "sub_expr",
-      "notes": "臉紅，害羞或情緒波動時適用。",
+      "notes": "For shyness or a shift in mood.",
       "pairs_with": [
         "smile"
       ],
-      "fixes": "整張臉過紅時改 light blush。",
+      "fixes": "If the whole face is too red, use light blush.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1011,16 +1011,16 @@
     {
       "id": "e_half_closed_eyes",
       "tag": "half-closed eyes",
-      "zh": "半瞇眼",
+      "zh": "Half-closed eyes",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "表情",
       "subcategory_id": "sub_expr",
-      "notes": "陶醉、舒適、情慾的眼神。",
+      "notes": "A dreamy or relaxed look.",
       "pairs_with": [
         "blush"
       ],
-      "fixes": "變成睡著或無神時，加 looking at viewer。",
+      "fixes": "If it turns into sleep or a blank stare, add looking at viewer.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1030,17 +1030,17 @@
     {
       "id": "e_looking_at_viewer",
       "tag": "looking at viewer",
-      "zh": "看向鏡頭",
+      "zh": "Looking at viewer",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "表情",
       "subcategory_id": "sub_expr",
-      "notes": "角色看向鏡頭／觀看者。",
+      "notes": "The character looks at the camera / viewer.",
       "pairs_with": [
         "smile",
         "peace sign"
       ],
-      "fixes": "眼睛沒看鏡頭時，可加 (looking at viewer:1.2)。",
+      "fixes": "If the eyes miss the camera, try (looking at viewer:1.2).",
       "negative_of": [],
       "weight_hint": 1.1,
       "source": "seed",
@@ -1050,17 +1050,17 @@
     {
       "id": "e_embarrassed",
       "tag": "embarrassed",
-      "zh": "害羞、不好意思",
+      "zh": "Embarrassed",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "表情",
       "subcategory_id": "sub_expr",
-      "notes": "害羞、不好意思。",
+      "notes": "Shy or bashful.",
       "pairs_with": [
         "blush",
         "smile"
       ],
-      "fixes": "不要同時寫 scared 或 sad。",
+      "fixes": "Do not also write scared or sad.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1070,17 +1070,17 @@
     {
       "id": "e_peace_sign",
       "tag": "peace sign",
-      "zh": "比 V",
+      "zh": "Peace sign",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "表情",
       "subcategory_id": "sub_expr",
-      "notes": "比 V 的手勢，自拍或看鏡頭時常用。",
+      "notes": "A V sign; common in selfies or when looking at the camera.",
       "pairs_with": [
         "looking at viewer",
         "smile"
       ],
-      "fixes": "手指數量錯誤時，負向加 extra fingers, missing fingers, bad hands。",
+      "fixes": "If the finger count is wrong, add extra fingers, missing fingers, bad hands to the negative.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1090,12 +1090,12 @@
     {
       "id": "e_lying_on_side",
       "tag": "lying on side",
-      "zh": "側躺",
+      "zh": "Lying on side",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "姿勢",
       "subcategory_id": "sub_pose",
-      "notes": "側躺。",
+      "notes": "Lying on one's side.",
       "pairs_with": [],
       "fixes": "",
       "negative_of": [],
@@ -1107,14 +1107,14 @@
     {
       "id": "e_arms_up",
       "tag": "arms up",
-      "zh": "雙手舉起",
+      "zh": "Arms up",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "姿勢",
       "subcategory_id": "sub_pose",
-      "notes": "雙手舉起。",
+      "notes": "Both arms raised.",
       "pairs_with": [],
-      "fixes": "手臂和頭糊在一起時，負向加 fused arms, extra arms, bad hands。",
+      "fixes": "If an arm blends into the head, add fused arms, extra arms, bad hands to the negative.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1124,12 +1124,12 @@
     {
       "id": "e_on_couch",
       "tag": "on couch",
-      "zh": "在沙發上",
+      "zh": "On couch",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "姿勢",
       "subcategory_id": "sub_pose",
-      "notes": "在沙發上。",
+      "notes": "On a couch.",
       "pairs_with": [
         "party room"
       ],
@@ -1143,12 +1143,12 @@
     {
       "id": "e_on_bed",
       "tag": "on bed",
-      "zh": "在床上",
+      "zh": "On bed",
       "category": "靜圖",
       "category_id": "cat_still",
       "subcategory": "姿勢",
       "subcategory_id": "sub_pose",
-      "notes": "在床上，只表示位置，不指定動作。",
+      "notes": "On a bed — position only, no action.",
       "pairs_with": [
         "bedroom"
       ],
@@ -1162,14 +1162,14 @@
     {
       "id": "e_anim_lighting_same",
       "tag": "lighting stays the same",
-      "zh": "光線維持不變",
+      "zh": "Lighting stays the same",
       "category": "動畫",
       "category_id": "cat_anim",
       "subcategory": "光線與穩定",
       "subcategory_id": "sub_anim_light",
-      "notes": "動畫提示詞建議寫明光線維持不變，避免模型擅自改光。不要寫光線變亮、變暗或發光。",
+      "notes": "In animation prompts, say that the lighting stays the same so the model does not change it on its own. Avoid wording that makes the light brighter, darker, or glowing.",
       "pairs_with": [],
-      "fixes": "出現亮度爆閃或中段停住時，先檢查有沒有 glow、brighter、whip upward 這類詞，刪掉並改寫 lighting stays the same。",
+      "fixes": "If there is a brightness flash or a stall mid-shot, check for words like glow, brighter, or whip upward; remove them and write lighting stays the same.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1179,16 +1179,16 @@
     {
       "id": "e_anim_no_glow",
       "tag": "do not write glow or brighter",
-      "zh": "不要寫 glow／變亮（寫法提醒）",
+      "zh": "Do not write glow / brighter (writing reminder)",
       "category": "動畫",
       "category_id": "cat_anim",
       "subcategory": "光線與穩定",
       "subcategory_id": "sub_anim_light",
-      "notes": "部分影片模型會把 glow、brighter 理解成要改變光線，提示詞裡請避免這些字。",
+      "notes": "Some video models treat glow or brighter as a request to change the lighting. Avoid those words in the prompt.",
       "pairs_with": [
         "lighting stays the same"
       ],
-      "fixes": "誤把這條整句貼進 動畫模型 提示詞也沒好處；它是給人看的提醒。",
+      "fixes": "Pasting this whole sentence into an animation-model prompt does not help either; it is a reminder for you.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1198,14 +1198,14 @@
     {
       "id": "e_anim_time_words",
       "tag": "then / a moment later / slowly / holds",
-      "zh": "用 then、稍後、慢慢、停住 來排時間",
+      "zh": "Use then, a moment later, slowly, holds to time the action",
       "category": "動畫",
       "category_id": "cat_anim",
       "subcategory": "時間順序與落點",
       "subcategory_id": "sub_anim_time",
-      "notes": "用時間連接詞排列動作順序，避免同一句塞進多個同時發生的大動作。",
+      "notes": "Use time connectives to order actions. Avoid packing several large simultaneous actions into one sentence.",
       "pairs_with": [],
-      "fixes": "動作太快就刪字、加 slowly 或 holds；想落在後段就寫 Only after ...。",
+      "fixes": "If the motion is too fast, cut words and add slowly or holds; to land later in the shot, write Only after ….",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1215,12 +1215,12 @@
     {
       "id": "e_anim_one_action",
       "tag": "one action per short sentence",
-      "zh": "一句只寫一個動作",
+      "zh": "One action per short sentence",
       "category": "動畫",
       "category_id": "cat_anim",
       "subcategory": "時間順序與落點",
       "subcategory_id": "sub_anim_time",
-      "notes": "一句只寫一個動作，較容易被影片模型跟上。",
+      "notes": "One action per sentence is easier for video models to follow.",
       "pairs_with": [
         "then / a moment later / slowly / holds"
       ],
@@ -1234,14 +1234,14 @@
     {
       "id": "e_anim_static_cam",
       "tag": "The camera holds a static shot",
-      "zh": "鏡頭固定不動",
+      "zh": "The camera holds a static shot",
       "category": "動畫",
       "category_id": "cat_anim",
       "subcategory": "時間順序與落點",
       "subcategory_id": "sub_anim_time",
-      "notes": "鏡頭寫法建議包含類型、幅度與速度。固定鏡頭就明確寫 holds a static shot。",
+      "notes": "Camera wording should include type, range, and speed. For a locked camera, write holds a static shot clearly.",
       "pairs_with": [],
-      "fixes": "鏡頭亂晃時把鏡頭句寫死，不要同時描述好幾種運鏡。",
+      "fixes": "If the camera wanders, lock the camera sentence and do not describe several kinds of move at once.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1251,16 +1251,16 @@
     {
       "id": "e_anim_still_end",
       "tag": "completely still, only slow breathing",
-      "zh": "結尾完全靜止，只剩緩慢呼吸",
+      "zh": "Completely still, only slow breathing",
       "category": "動畫",
       "category_id": "cat_anim",
       "subcategory": "時間順序與落點",
       "subcategory_id": "sub_anim_time",
-      "notes": "需要停住的段落，最後一句寫落點狀態。",
+      "notes": "For a hold, the last sentence should state the resting pose.",
       "pairs_with": [
         "The camera holds a static shot"
       ],
-      "fixes": "結尾撕裂或突然停住時，檢查是否漏寫落點。",
+      "fixes": "If the ending tears or stops abruptly, check that the landing pose was written.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1270,14 +1270,14 @@
     {
       "id": "e_anim_in_motion_end",
       "tag": "in motion, ready to continue",
-      "zh": "落在動作中，準備接下一拍",
+      "zh": "In motion, ready to continue",
       "category": "動畫",
       "category_id": "cat_anim",
       "subcategory": "時間順序與落點",
       "subcategory_id": "sub_anim_time",
-      "notes": "若下一段要接著動，落點要寫 in motion，不要寫 still。",
+      "notes": "If the next shot should keep moving, write the landing as in motion, not still.",
       "pairs_with": [],
-      "fixes": "接 loop 卻停住時，把最後一句改成落在動作中。",
+      "fixes": "If a loop is meant to continue but it freezes, change the last sentence so it lands in motion.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1287,12 +1287,12 @@
     {
       "id": "e_anim_waist_bend",
       "tag": "waist bend",
-      "zh": "腰部彎折",
+      "zh": "Waist bend",
       "category": "動畫",
       "category_id": "cat_anim",
       "subcategory": "自然動作",
       "subcategory_id": "sub_anim_motion",
-      "notes": "身體中段跟隨動作而彎折。",
+      "notes": "The midsection bends with the motion.",
       "pairs_with": [
         "side sway"
       ],
@@ -1306,12 +1306,12 @@
     {
       "id": "e_anim_side_sway",
       "tag": "side sway",
-      "zh": "左右擺動",
+      "zh": "Side sway",
       "category": "動畫",
       "category_id": "cat_anim",
       "subcategory": "自然動作",
       "subcategory_id": "sub_anim_motion",
-      "notes": "身體重心左右移動。",
+      "notes": "The body's weight shifts left and right.",
       "pairs_with": [],
       "fixes": "",
       "negative_of": [],
@@ -1323,16 +1323,16 @@
     {
       "id": "e_anim_sashes",
       "tag": "sashes swing and trail with momentum and lag, rippling",
-      "zh": "飄帶跟隨慣性與延遲、呈波浪曳尾",
+      "zh": "Sashes swing and trail with momentum and lag, rippling",
       "category": "動畫",
       "category_id": "cat_anim",
       "subcategory": "自然動作",
       "subcategory_id": "sub_anim_motion",
-      "notes": "已驗證的飄帶／飾帶寫法：有動量、有延遲、有波紋，不要寫成自己發光或往上抽。",
+      "notes": "A proven sash / ribbon phrasing: momentum, lag, and a ripple. Do not describe them as glowing on their own or snapping upward.",
       "pairs_with": [
         "orbs bob like pendulums, a beat behind her body"
       ],
-      "fixes": "飄帶抽動或閃光時，刪掉 glow、whip upward，改回這句。",
+      "fixes": "If the sashes jerk or flash, drop glow and whip upward and go back to this sentence.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1342,16 +1342,16 @@
     {
       "id": "e_anim_orbs",
       "tag": "orbs bob like pendulums, a beat behind her body",
-      "zh": "飾球如鐘擺，晚身體一拍再晃",
+      "zh": "Orbs bob like pendulums, a beat behind her body",
       "category": "動畫",
       "category_id": "cat_anim",
       "subcategory": "自然動作",
       "subcategory_id": "sub_anim_motion",
-      "notes": "已驗證。次級飾品動作要晚於身體。",
+      "notes": "Proven phrasing. Secondary ornaments should move later than the body.",
       "pairs_with": [
         "sashes swing and trail with momentum and lag, rippling"
       ],
-      "fixes": "不要寫 orbs glow brighter。亮度爆閃多半來自 glow 用語。",
+      "fixes": "Do not write orbs glow brighter. Brightness flashes usually come from glow wording.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1361,14 +1361,14 @@
     {
       "id": "e_anim_damped",
       "tag": "a big sway. A smaller sway. A tiny jiggle. Then stillness.",
-      "zh": "大幅擺動，再小擺，再微顫，然後停下",
+      "zh": "A big sway. A smaller sway. A tiny jiggle. Then stillness.",
       "category": "動畫",
       "category_id": "cat_anim",
       "subcategory": "自然動作",
       "subcategory_id": "sub_anim_motion",
-      "notes": "阻尼晃動要拆成短句，不要寫在同一長句裡。",
+      "notes": "Write a damping sway as short sentences, not as one long sentence.",
       "pairs_with": [],
-      "fixes": "收不住時，最後補 completely still, only slow breathing。",
+      "fixes": "If it will not settle, finish with completely still, only slow breathing.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1378,12 +1378,12 @@
     {
       "id": "e_anim_travels",
       "tag": "A moment later, the motion travels from the body into the hair and accessories.",
-      "zh": "過一瞬，動作才傳到頭髮與飾品",
+      "zh": "A moment later, the motion travels from the body into the hair and accessories.",
       "category": "動畫",
       "category_id": "cat_anim",
       "subcategory": "自然動作",
       "subcategory_id": "sub_anim_motion",
-      "notes": "次級動作用因果順序寫，不要和主動作同一拍。",
+      "notes": "Write secondary motion as a cause-and-effect sequence, not on the same beat as the main action.",
       "pairs_with": [],
       "fixes": "",
       "negative_of": [],
@@ -1395,12 +1395,12 @@
     {
       "id": "e_anim_two_hands",
       "tag": "two arms and two hands with five fingers",
-      "zh": "兩臂兩手、每手五指",
+      "zh": "Two arms and two hands with five fingers",
       "category": "動畫",
       "category_id": "cat_anim",
       "subcategory": "自然動作",
       "subcategory_id": "sub_anim_motion",
-      "notes": "用正向數量描述肢體，比只寫 extra limbs 更穩。部分影片模型沒有負向欄。",
+      "notes": "Describing limb counts in the positive is more stable than only writing extra limbs. Some video models have no negative field.",
       "pairs_with": [],
       "fixes": "",
       "negative_of": [],
@@ -1412,18 +1412,18 @@
     {
       "id": "e_d_front",
       "tag": "front view",
-      "zh": "正面視角（差分）",
+      "zh": "Front view (variation)",
       "category": "差分",
       "category_id": "cat_diff",
       "subcategory": "角度差分",
       "subcategory_id": "sub_diff_angle",
-      "notes": "角色或一套圖的正面張。靜圖也可寫 looking at viewer。",
+      "notes": "A front shot of the character or of a set. In stills you can also write looking at viewer.",
       "pairs_with": [
         "three-quarter view",
         "side view",
         "back view"
       ],
-      "fixes": "和三面圖其他張混角時，一句只鎖一個角度。",
+      "fixes": "If angles bleed across a turnaround set, lock one angle per prompt.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1433,12 +1433,12 @@
     {
       "id": "e_d_side_view",
       "tag": "side view",
-      "zh": "側面視角（差分）",
+      "zh": "Side view (variation)",
       "category": "差分",
       "category_id": "cat_diff",
       "subcategory": "角度差分",
       "subcategory_id": "sub_diff_angle",
-      "notes": "全身側站或側身。",
+      "notes": "A full-body side stand or a side-facing pose.",
       "pairs_with": [
         "front view",
         "back view",
@@ -1454,16 +1454,16 @@
     {
       "id": "e_d_back_view",
       "tag": "back view",
-      "zh": "背面視角（差分）",
+      "zh": "Back view (variation)",
       "category": "差分",
       "category_id": "cat_diff",
       "subcategory": "角度差分",
       "subcategory_id": "sub_diff_angle",
-      "notes": "三面圖的背面張。",
+      "notes": "The back shot in a turnaround set.",
       "pairs_with": [
         "front view"
       ],
-      "fixes": "頭轉成回頭看時，若不需要就寫 facing away, not looking back。",
+      "fixes": "If the head turns to look back and you do not want that, write facing away, not looking back.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1473,12 +1473,12 @@
     {
       "id": "e_d_face_cu",
       "tag": "face close-up",
-      "zh": "臉部特寫（差分）",
+      "zh": "Face close-up (variation)",
       "category": "差分",
       "category_id": "cat_diff",
       "subcategory": "角度差分",
       "subcategory_id": "sub_diff_angle",
-      "notes": "用來鎖定五官、眼影、鬢髮。",
+      "notes": "Use this to lock facial features, eyeshadow, and sidelocks.",
       "pairs_with": [
         "close-up",
         "face focus"
@@ -1493,18 +1493,18 @@
     {
       "id": "e_d_multiple_views",
       "tag": "multiple views",
-      "zh": "多視角同圖",
+      "zh": "Multiple views in one image",
       "category": "差分",
       "category_id": "cat_diff",
       "subcategory": "角度差分",
       "subcategory_id": "sub_diff_angle",
-      "notes": "角色表常用，但單格會太小，不適合直接拿去訓練。需要訓練圖時改分次出單視角。",
+      "notes": "Common on character sheets, but each panel is too small for training. For training images, generate one angle at a time.",
       "pairs_with": [
         "front view",
         "side view",
         "back view"
       ],
-      "fixes": "格子太小或角色不一致時，不要用多視角同圖訓練，改單張單視角。",
+      "fixes": "If the panels are tiny or the character is inconsistent, do not train on a multi-view sheet; use one angle per image.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1514,12 +1514,12 @@
     {
       "id": "e_n_worst",
       "tag": "worst quality",
-      "zh": "最差品質",
+      "zh": "Worst quality",
       "category": "負向與修正",
       "category_id": "cat_neg",
       "subcategory": "品質與解剖",
       "subcategory_id": "sub_neg_quality",
-      "notes": "負向起手。",
+      "notes": "A negative starter.",
       "pairs_with": [
         "low quality",
         "lowres"
@@ -1534,7 +1534,7 @@
     {
       "id": "e_n_lowq",
       "tag": "low quality",
-      "zh": "低品質",
+      "zh": "Low quality",
       "category": "負向與修正",
       "category_id": "cat_neg",
       "subcategory": "品質與解剖",
@@ -1553,7 +1553,7 @@
     {
       "id": "e_n_lowres",
       "tag": "lowres",
-      "zh": "低解析",
+      "zh": "Low resolution",
       "category": "負向與修正",
       "category_id": "cat_neg",
       "subcategory": "品質與解剖",
@@ -1572,12 +1572,12 @@
     {
       "id": "e_n_bad_anatomy",
       "tag": "bad anatomy",
-      "zh": "解剖錯誤",
+      "zh": "Bad anatomy",
       "category": "負向與修正",
       "category_id": "cat_neg",
       "subcategory": "品質與解剖",
       "subcategory_id": "sub_neg_quality",
-      "notes": "身體結構不對時的統稱負向。",
+      "notes": "A general negative for wrong body structure.",
       "pairs_with": [
         "bad hands",
         "extra limbs"
@@ -1592,12 +1592,12 @@
     {
       "id": "e_n_bad_hands",
       "tag": "bad hands",
-      "zh": "手畫壞",
+      "zh": "Bad hands",
       "category": "負向與修正",
       "category_id": "cat_neg",
       "subcategory": "品質與解剖",
       "subcategory_id": "sub_neg_quality",
-      "notes": "幾乎每張都建議放。",
+      "notes": "Worth including on almost every still.",
       "pairs_with": [
         "extra fingers",
         "missing fingers",
@@ -1613,7 +1613,7 @@
     {
       "id": "e_n_extra_fingers",
       "tag": "extra fingers",
-      "zh": "多手指",
+      "zh": "Extra fingers",
       "category": "負向與修正",
       "category_id": "cat_neg",
       "subcategory": "品質與解剖",
@@ -1633,7 +1633,7 @@
     {
       "id": "e_n_missing_fingers",
       "tag": "missing fingers",
-      "zh": "少手指",
+      "zh": "Missing fingers",
       "category": "負向與修正",
       "category_id": "cat_neg",
       "subcategory": "品質與解剖",
@@ -1652,7 +1652,7 @@
     {
       "id": "e_n_fused_fingers",
       "tag": "fused fingers",
-      "zh": "手指黏在一起",
+      "zh": "Fused fingers",
       "category": "負向與修正",
       "category_id": "cat_neg",
       "subcategory": "品質與解剖",
@@ -1672,7 +1672,7 @@
     {
       "id": "e_n_extra_limbs",
       "tag": "extra limbs",
-      "zh": "多餘肢體",
+      "zh": "Extra limbs",
       "category": "負向與修正",
       "category_id": "cat_neg",
       "subcategory": "品質與解剖",
@@ -1692,12 +1692,12 @@
     {
       "id": "e_n_extra_legs",
       "tag": "extra legs",
-      "zh": "多餘的腿",
+      "zh": "Extra legs",
       "category": "負向與修正",
       "category_id": "cat_neg",
       "subcategory": "品質與解剖",
       "subcategory_id": "sub_neg_quality",
-      "notes": "腿部構圖複雜時特別容易需要。",
+      "notes": "Especially useful when the leg composition is complex.",
       "pairs_with": [
         "bad anatomy"
       ],
@@ -1711,12 +1711,12 @@
     {
       "id": "e_n_extra_arms",
       "tag": "extra arms",
-      "zh": "多餘的手臂",
+      "zh": "Extra arms",
       "category": "負向與修正",
       "category_id": "cat_neg",
       "subcategory": "品質與解剖",
       "subcategory_id": "sub_neg_quality",
-      "notes": "雙手舉在頭上、綁腕時建議加。",
+      "notes": "Worth adding when both arms are raised or the wrists are bound.",
       "pairs_with": [
         "fused arms",
         "bad hands"
@@ -1731,12 +1731,12 @@
     {
       "id": "e_n_fused_arms",
       "tag": "fused arms",
-      "zh": "手臂和頭或身體黏在一起",
+      "zh": "Fused arms",
       "category": "負向與修正",
       "category_id": "cat_neg",
       "subcategory": "品質與解剖",
       "subcategory_id": "sub_neg_quality",
-      "notes": "手臂上舉時常用。",
+      "notes": "Common when arms are raised beside the head.",
       "pairs_with": [
         "extra arms",
         "bad anatomy"
@@ -1751,12 +1751,12 @@
     {
       "id": "e_n_text",
       "tag": "text",
-      "zh": "文字",
+      "zh": "Text",
       "category": "負向與修正",
       "category_id": "cat_neg",
       "subcategory": "品質與解剖",
       "subcategory_id": "sub_neg_quality",
-      "notes": "不想要字幕、亂碼、浮字。",
+      "notes": "Use this when you do not want captions, glyphs, or floating letters.",
       "pairs_with": [
         "watermark",
         "signature"
@@ -1771,7 +1771,7 @@
     {
       "id": "e_n_watermark",
       "tag": "watermark",
-      "zh": "浮水印",
+      "zh": "Watermark",
       "category": "負向與修正",
       "category_id": "cat_neg",
       "subcategory": "品質與解剖",
@@ -1791,7 +1791,7 @@
     {
       "id": "e_n_signature",
       "tag": "signature",
-      "zh": "簽名",
+      "zh": "Signature",
       "category": "負向與修正",
       "category_id": "cat_neg",
       "subcategory": "品質與解剖",
@@ -1811,16 +1811,16 @@
     {
       "id": "e_n_blurry",
       "tag": "blurry",
-      "zh": "模糊",
+      "zh": "Blurry",
       "category": "負向與修正",
       "category_id": "cat_neg",
       "subcategory": "品質與解剖",
       "subcategory_id": "sub_neg_quality",
-      "notes": "主體糊掉時用。有景深需求時不要讓它把背景虛化也殺掉，可改 blurry foreground。",
+      "notes": "Use when the subject itself is soft. If you want depth of field, do not let this also kill the background blur; prefer blurry foreground.",
       "pairs_with": [
         "low quality"
       ],
-      "fixes": "需要 depth of field 時，小心這個詞，必要時改用 blurry foreground。",
+      "fixes": "When you want depth of field, be careful with this tag; switch to blurry foreground if needed.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1830,16 +1830,16 @@
     {
       "id": "e_from_side",
       "tag": "from side",
-      "zh": "側面視角",
+      "zh": "From the side",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "鏡頭與構圖",
       "subcategory_id": "sub_cam_shot",
-      "notes": "側面視角。",
+      "notes": "A side angle.",
       "pairs_with": [
         "dutch angle"
       ],
-      "fixes": "變成正面或背面時，加 (from side:1.2), profile。",
+      "fixes": "If it turns into a front or back view, add (from side:1.2), profile.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1849,7 +1849,7 @@
     {
       "id": "e_from_above",
       "tag": "from above",
-      "zh": "俯拍",
+      "zh": "From above",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "鏡頭與構圖",
@@ -1866,14 +1866,14 @@
     {
       "id": "e_from_below",
       "tag": "from below",
-      "zh": "仰拍",
+      "zh": "From below",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "鏡頭與構圖",
       "subcategory_id": "sub_cam_shot",
-      "notes": "容易誇張透視。",
+      "notes": "Easy to overdo the perspective.",
       "pairs_with": [],
-      "fixes": "身體比例崩壞時拿掉，或加 slightly from below。",
+      "fixes": "If proportions collapse, drop it or use slightly from below.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1883,17 +1883,17 @@
     {
       "id": "e_dutch_angle",
       "tag": "dutch angle",
-      "zh": "荷蘭角／傾斜構圖",
+      "zh": "Dutch angle",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "鏡頭與構圖",
       "subcategory_id": "sub_cam_shot",
-      "notes": "畫面稍微傾斜，增加臨場感。手機拍攝、沙發場面常用。",
+      "notes": "A slight tilt, for a more immediate feel. Common in phone-photo or sofa scenes.",
       "pairs_with": [
         "from side",
         "depth of field"
       ],
-      "fixes": "傾斜過頭或角色歪倒時，減權重或拿掉。",
+      "fixes": "If the tilt is too strong or the character topples, lower the weight or drop it.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1903,16 +1903,16 @@
     {
       "id": "e_pov",
       "tag": "pov",
-      "zh": "第一人稱視角",
+      "zh": "Point of view",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "鏡頭與構圖",
       "subcategory_id": "sub_cam_shot",
-      "notes": "觀看者就是參與者。可做 POV 接大遠景的分鏡起手。",
+      "notes": "The viewer is a participant. Can start a shot that later cuts to a wide view.",
       "pairs_with": [
         "looking at viewer"
       ],
-      "fixes": "透視崩、手畸形時，先改較穩的 from above 或 cowboy shot。",
+      "fixes": "If perspective breaks or hands distort, switch to a stabler from above or cowboy shot.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1922,12 +1922,12 @@
     {
       "id": "e_cowboy_shot",
       "tag": "cowboy shot",
-      "zh": "半身（大腿以上）",
+      "zh": "Cowboy shot",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "鏡頭與構圖",
       "subcategory_id": "sub_cam_shot",
-      "notes": "比全身近、比胸上遠。",
+      "notes": "Closer than a full body, farther than a chest-up crop (from the thighs up).",
       "pairs_with": [],
       "fixes": "",
       "negative_of": [],
@@ -1939,14 +1939,14 @@
     {
       "id": "e_full_body",
       "tag": "full body",
-      "zh": "全身",
+      "zh": "Full body",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "鏡頭與構圖",
       "subcategory_id": "sub_cam_shot",
-      "notes": "需要看到腳和姿勢時使用。",
+      "notes": "Use when you need to see the feet and the pose.",
       "pairs_with": [],
-      "fixes": "頭腳被裁切時加 full body, not cropped。",
+      "fixes": "If the head or feet are cropped, add full body, not cropped.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -1956,12 +1956,12 @@
     {
       "id": "e_close_up",
       "tag": "close-up",
-      "zh": "特寫",
+      "zh": "Close-up",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "鏡頭與構圖",
       "subcategory_id": "sub_cam_shot",
-      "notes": "臉或局部放大。",
+      "notes": "A closer crop of the face or a detail.",
       "pairs_with": [
         "face focus"
       ],
@@ -1975,12 +1975,12 @@
     {
       "id": "e_face_focus",
       "tag": "face focus",
-      "zh": "臉部為焦點",
+      "zh": "Face focus",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "鏡頭與構圖",
       "subcategory_id": "sub_cam_shot",
-      "notes": "鎖定眼睛與眼影時很好用。",
+      "notes": "Useful when you want to lock the eyes and eyeshadow.",
       "pairs_with": [
         "close-up"
       ],
@@ -1994,7 +1994,7 @@
     {
       "id": "e_profile",
       "tag": "profile",
-      "zh": "正側臉",
+      "zh": "Profile",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "鏡頭與構圖",
@@ -2013,16 +2013,16 @@
     {
       "id": "e_three_quarter",
       "tag": "three-quarter view",
-      "zh": "四分之三側面",
+      "zh": "Three-quarter view",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "鏡頭與構圖",
       "subcategory_id": "sub_cam_shot",
-      "notes": "最常用的角色展示角，介於正面與正側之間。",
+      "notes": "The most common display angle, between front and full profile.",
       "pairs_with": [
         "from side"
       ],
-      "fixes": "跑成正面或全側時，明確寫 three-quarter view。",
+      "fixes": "If it drifts to front or full side, write three-quarter view explicitly.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -2032,12 +2032,12 @@
     {
       "id": "e_dof",
       "tag": "depth of field",
-      "zh": "景深淺、背景虛化",
+      "zh": "Depth of field",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "鏡頭與構圖",
       "subcategory_id": "sub_cam_shot",
-      "notes": "突出主體。",
+      "notes": "A shallow depth of field that softens the background and isolates the subject.",
       "pairs_with": [
         "blurry background"
       ],
@@ -2051,16 +2051,16 @@
     {
       "id": "e_blurry_bg",
       "tag": "blurry background",
-      "zh": "背景模糊",
+      "zh": "Blurry background",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "鏡頭與構圖",
       "subcategory_id": "sub_cam_shot",
-      "notes": "主體清楚、背景讓開。",
+      "notes": "A sharp subject with the background stepped back.",
       "pairs_with": [
         "depth of field"
       ],
-      "fixes": "主體也糊時，負向加 blurry, out of focus。",
+      "fixes": "If the subject is also soft, add blurry, out of focus to the negative.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -2070,16 +2070,16 @@
     {
       "id": "e_dim_lighting",
       "tag": "dim lighting",
-      "zh": "昏暗光線",
+      "zh": "Dim lighting",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "光線與場景",
       "subcategory_id": "sub_cam_light",
-      "notes": "派對間、夜間室內常用。",
+      "notes": "Common in party rooms and night interiors.",
       "pairs_with": [
         "party room"
       ],
-      "fixes": "暗到看不清臉時，加 soft lighting 或 rim lighting，不要只加 glow（動畫尤其不要）。",
+      "fixes": "If the face is too dark, add soft lighting or rim lighting. Do not only add glow (especially not in animation).",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -2089,12 +2089,12 @@
     {
       "id": "e_soft_lighting",
       "tag": "soft lighting",
-      "zh": "柔光",
+      "zh": "Soft lighting",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "光線與場景",
       "subcategory_id": "sub_cam_light",
-      "notes": "柔光，臉部陰影較柔和。",
+      "notes": "Soft light with gentler shadows on the face.",
       "pairs_with": [
         "window light"
       ],
@@ -2108,12 +2108,12 @@
     {
       "id": "e_dramatic_lighting",
       "tag": "dramatic lighting",
-      "zh": "戲劇性光影",
+      "zh": "Dramatic lighting",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "光線與場景",
       "subcategory_id": "sub_cam_light",
-      "notes": "對比強，小心臉被切暗。",
+      "notes": "Strong contrast; be careful the face is not cut into shadow.",
       "pairs_with": [
         "rim lighting"
       ],
@@ -2127,7 +2127,7 @@
     {
       "id": "e_window_light",
       "tag": "window light",
-      "zh": "窗光",
+      "zh": "Window light",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "光線與場景",
@@ -2146,16 +2146,16 @@
     {
       "id": "e_neon_lights",
       "tag": "neon lights",
-      "zh": "霓虹燈光",
+      "zh": "Neon lights",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "光線與場景",
       "subcategory_id": "sub_cam_light",
-      "notes": "夜間、室內派對。",
+      "notes": "Night or indoor party lighting.",
       "pairs_with": [
         "party room"
       ],
-      "fixes": "顏色污染整張圖時減權重。",
+      "fixes": "If the color contaminates the whole image, lower the weight.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -2165,12 +2165,12 @@
     {
       "id": "e_rim_lighting",
       "tag": "rim lighting",
-      "zh": "輪廓光",
+      "zh": "Rim lighting",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "光線與場景",
       "subcategory_id": "sub_cam_light",
-      "notes": "把角色從暗背景分離。",
+      "notes": "Separates the character from a dark background.",
       "pairs_with": [
         "dim lighting"
       ],
@@ -2184,16 +2184,16 @@
     {
       "id": "e_backlighting",
       "tag": "backlighting",
-      "zh": "逆光",
+      "zh": "Backlighting",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "光線與場景",
       "subcategory_id": "sub_cam_light",
-      "notes": "容易變成剪影。",
+      "notes": "Easy to turn into a silhouette.",
       "pairs_with": [
         "rim lighting"
       ],
-      "fixes": "臉全黑時加 front lighting 或 soft lighting。",
+      "fixes": "If the face goes black, add front lighting or soft lighting.",
       "negative_of": [],
       "weight_hint": null,
       "source": "seed",
@@ -2203,7 +2203,7 @@
     {
       "id": "e_bedroom",
       "tag": "bedroom",
-      "zh": "臥室",
+      "zh": "Bedroom",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "光線與場景",
@@ -2222,12 +2222,12 @@
     {
       "id": "e_party_room",
       "tag": "party room",
-      "zh": "派對房間",
+      "zh": "Party room",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "光線與場景",
       "subcategory_id": "sub_cam_light",
-      "notes": "多人、昏光、沙發場面常用。",
+      "notes": "Common for group, low-light, or sofa scenes.",
       "pairs_with": [
         "dim lighting",
         "on couch"
@@ -2242,7 +2242,7 @@
     {
       "id": "e_hotel_room",
       "tag": "hotel room",
-      "zh": "旅館房間",
+      "zh": "Hotel room",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "光線與場景",
@@ -2261,7 +2261,7 @@
     {
       "id": "e_bathroom",
       "tag": "bathroom",
-      "zh": "浴室",
+      "zh": "Bathroom",
       "category": "鏡頭與光線",
       "category_id": "cat_cam",
       "subcategory": "光線與場景",
@@ -2289,7 +2289,7 @@
         "solo"
       ],
       "negative": [],
-      "notes": "幾乎每張靜圖都可以放在開頭，角色與服裝接在後面。",
+      "notes": "Safe to put at the start of almost every still image; character and clothing tags come after.",
       "source": "seed",
       "updated": "2026-12-03",
       "archived": false
@@ -2316,7 +2316,7 @@
         "signature",
         "blurry"
       ],
-      "notes": "靜圖常用的畫質與解剖負向。若模型沒有負向欄，不要使用此模板。",
+      "notes": "Common quality and anatomy negatives for stills. Do not use this template if the model has no negative field.",
       "source": "seed",
       "updated": "2026-12-03",
       "archived": false
@@ -2331,7 +2331,7 @@
         "The camera holds a static shot"
       ],
       "negative": [],
-      "notes": "把句子寫進動畫／影片提示詞，不要當成逗點標籤堆。一句一個動作，用時間詞排列。部分模型負向無效。",
+      "notes": "Write these as sentences in an animation / video prompt, not as a comma-separated tag pile. One action per sentence, ordered with time words. Negatives have no effect on some models.",
       "source": "seed",
       "updated": "2026-12-03",
       "archived": false
