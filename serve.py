@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""提示詞工作室：本機伺服器（僅標準函式庫）。
+"""Prompt Studio local server (Python standard library only).
 
-預設綁定 http://127.0.0.1:8765（可用 --port 或環境變數 PROMPT_STUDIO_PORT 更改）
-- 提供靜態頁面
-- 讀寫 data/dictionary.json；若尚未建立，則讀取 data/dictionary.sample.json
-- 每次寫入前，把舊檔備份到 data/_old/dictionary_YYYYMMDD_HHMMSS.json
-- 不做內容過濾：使用者可寫入任何條目、分類名稱與文字
-- 不硬刪：儲存時若舊 id 沒出現在新資料裡，改標 archived=true 後保留
+Binds to http://127.0.0.1:8765 by default (override with --port or PROMPT_STUDIO_PORT).
+- Serves the static UI
+- Reads and writes data/dictionary.json; falls back to data/dictionary.sample.json if needed
+- Before each write, copies the previous file to data/_old/dictionary_YYYYMMDD_HHMMSS.json
+- Does not filter entry or category text
+- Never hard-deletes: omitted ids are kept with archived=true
 """
 from __future__ import annotations
 

@@ -1,14 +1,15 @@
-# 把目前日常使用的獨立程式換成可自動更新的安裝版
+# Switch an existing standalone copy to the auto-updating installer
 
-目標：保留原本的 `data\`（詞庫、_old、port.txt、自建分類），只換程式。**第一次換版需要手動做一次**，
-之後都用程式內的更新按鈕。
+Goal: keep your existing `data\` folder (dictionary, `_old`, `port.txt`, custom categories) and replace only the program. **The first switch is a manual one-time step.** After that, use the in-app update button.
 
-1. 先發出第一個安裝版：依 `docs/RELEASING.md` 完成一次性設定，然後 `npm run bump -- 1.1.0`（已是 1.1.0 則略過）、打 tag `v1.1.0`。
-2. 下載 Release 裡的 `Prompt Studio_1.1.0_x64-setup.exe`，**先關閉舊的 PromptStudio.exe**，再執行安裝檔（只裝給目前使用者，不需系統管理員）。
-3. 讓安裝版沿用原本的資料夾（只寫一個設定檔，不搬、不複製、不刪除資料）：
+1. Publish the first installer: follow the one-time setup in `docs/RELEASING.md`, then run `npm run bump -- 1.1.0` (skip if the version is already 1.1.0) and tag `v1.1.0`.
+2. Download `Prompt Studio_1.1.0_x64-setup.exe` from the Release. **Quit the old PromptStudio.exe first**, then run the installer (current-user install; no administrator rights required).
+3. Point the installed app at your existing folder (this only writes a config file; it does not move, copy, or delete data):
+
    ```powershell
-   powershell -ExecutionPolicy Bypass -File scripts\set-data-root.ps1 -Path "<原本放 data 資料夾的那一層>"
+   powershell -ExecutionPolicy Bypass -File scripts\set-data-root.ps1 -Path "<folder that contains the data directory>"
    ```
-4. （可選）把原本的個人外觀放進 `<原資料夾>\data\settings.json`（見 `docs/RELEASING.md`）。
-5. 啟動新安裝的 Prompt Studio，確認詞庫條目數與分類都在，再把桌面捷徑改指向新程式。舊的 `PromptStudio.exe` 與舊資料夾都保留不刪。
-6. 之後新功能：在 `prompt_studio_public` 開發 → 發版 → 程式內按「更新到 vX.Y.Z」。
+
+4. (Optional) Put your previous branding in `<original folder>\data\settings.json` (see `docs/RELEASING.md`).
+5. Launch the newly installed Prompt Studio, confirm the entry count and categories are intact, then point the desktop shortcut at the new program. Keep the old `PromptStudio.exe` and the old folder; do not delete them.
+6. After that: develop in this repository → cut a release → click **更新到 vX.Y.Z** in the app.

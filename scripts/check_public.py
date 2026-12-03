@@ -38,15 +38,15 @@ def main() -> int:
     files = tracked()
     for f in files:
         if f.startswith("data/") and f not in ALLOWED_DATA:
-            problems.append(f"不允許追蹤的資料檔：{f}")
+            problems.append(f"disallowed tracked data file: {f}")
     sample = ROOT / "data" / "dictionary.sample.json"
     try:
         doc = json.loads(sample.read_text(encoding="utf-8"))
         for c in doc.get("categories", []):
             if c.get("source") == "user" or c.get("assistant_use") is False:
-                problems.append(f"範例詞庫不可含使用者分類或 assistant_use=false：{c.get('name')}")
+                problems.append(f"sample dictionary must not contain user categories or assistant_use=false: {c.get('name')}")
     except Exception as exc:  # noqa: BLE001
-        problems.append(f"範例詞庫無法讀取：{exc}")
+        problems.append(f"could not read sample dictionary: {exc}")
     for f in files:
         p = ROOT / f
         if p.suffix.lower() in SKIP_SUFFIX or p.name in SKIP_NAMES or not p.is_file():
@@ -57,15 +57,15 @@ def main() -> int:
             continue
         for i, line in enumerate(text.splitlines(), 1):
             if BANNED.search(line):
-                problems.append(f"{f}:{i} 含敏感詞：{line.strip()[:80]}")
+                problems.append(f"{f}:{i} contains a banned term: {line.strip()[:80]}")
             if PERSONAL.search(line):
-                problems.append(f"{f}:{i} 含個人路徑或金鑰樣式：{line.strip()[:80]}")
+                problems.append(f"{f}:{i} looks like a personal path or secret: {line.strip()[:80]}")
     if problems:
-        print("check_public 失敗：")
+        print("check_public failed:")
         for p in problems:
             print(" -", p)
         return 1
-    print(f"check_public OK（{len(files)} 個追蹤檔）")
+    print(f"check_public OK ({len(files)} tracked files)")
     return 0
 
 

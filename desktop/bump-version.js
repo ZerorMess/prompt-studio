@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const v = process.argv[2];
 if (!/^\d+\.\d+\.\d+$/.test(v || "")) {
-  console.error("用法: npm run bump -- 1.2.0");
+  console.error("Usage: npm run bump -- 1.2.0");
   process.exit(1);
 }
 const rd = (p) => fs.readFileSync(path.join(__dirname, p), "utf8");
@@ -28,4 +28,4 @@ const lockPath = "src-tauri/Cargo.lock";
 if (fs.existsSync(path.join(__dirname, lockPath))) {
   wr(lockPath, rd(lockPath).replace(/(name = "prompt-studio"\r?\nversion = )"[^"]*"/, `$1"${v}"`));
 }
-console.log("版本已改為", v, "— 接著 git commit、git tag v" + v + "、git push --tags");
+console.log("Version set to", v, "— next: git commit, git tag v" + v + ", git push --tags");

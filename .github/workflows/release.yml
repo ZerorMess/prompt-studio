@@ -35,7 +35,7 @@ jobs:
           projectPath: desktop
           tagName: ${{ github.ref_name }}
           releaseName: "Prompt Studio ${{ github.ref_name }}"
-          releaseBody: "安裝檔與自動更新資料。已安裝的版本會在啟動後自動提示更新。"
+          releaseBody: "Windows installer and signed updater metadata. Installed copies will offer the update after launch."
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
