@@ -226,6 +226,12 @@ function inheritedColor(e) {
   return effectiveColor({ category_id: e.category_id, subcategory_id: e.subcategory_id });
 }
 
+function colorStyle(color) {
+  const c = safeColor(color);
+  if (!c) return "";
+  return ` style="--c:${c}"`;
+}
+
 function colorDot(color) {
   return color ? `<span class="cdot" style="--c:${color}"></span>` : "";
 }
@@ -691,7 +697,7 @@ function renderList() {
       const sel = e.id === state.selectedId ? " selected" : "";
       const arc = e.archived ? " archived" : "";
       const col = effectiveColor(e, ctx);
-      return `<div class="entry-item${sel}${arc}${col ? " has-color" : ""}" role="button" tabindex="0" data-id="${esc(e.id)}" data-tag="${esc(e.tag)}"${col ? ` style="--c:${col}"` : ""}>
+      return `<div class="entry-item${sel}${arc}${col ? " has-color" : ""}" role="button" tabindex="0" data-id="${esc(e.id)}" data-tag="${esc(e.tag)}"${col ? colorStyle(col) : ""}>
         <div class="row-main">
           <div class="tag">${esc(e.tag)}</div>
           <div class="zh">${esc(e.zh || "")}</div>
@@ -843,7 +849,7 @@ function renderChipRow(id, list, kind, which) {
     .map((item, i) => {
       const found = entryByTag(item.tag);
       const col = found ? effectiveColor(found, ctx) : "";
-      return `<span class="tagchip ${kind}" tabindex="0" data-which="${which}" data-i="${i}" title="${esc(tr("builder.dragTitle"))}"${col ? ` style="--c:${col}"` : ""}>
+      return `<span class="tagchip ${kind}${col ? " has-color" : ""}" tabindex="0" data-which="${which}" data-i="${i}" title="${esc(tr("builder.dragTitle"))}"${col ? colorStyle(col) : ""}>
         <span class="grip" aria-hidden="true"></span>
         <span class="chip-label">${esc(item.tag)}</span>
         <input class="w" data-which="${which}" data-i="${i}" value="${esc(item.weight ?? "")}" title="${esc(tr("builder.weightTitle"))}" />
@@ -1215,10 +1221,10 @@ function openEntryEditor(existing) {
           <button type="button" class="btn ghost" id="f-color-clear">${tr("color.clear")}</button>
         </div>
       </div>
-      <label class="field full"><span>${tr("field.notes")}</span><textarea id="f-notes">${esc(e.notes)}</textarea></label>
-      <label class="field full"><span>${tr("entry.pairs")}</span><input id="f-pairs" value="${esc((e.pairs_with || []).join(", "))}" /></label>
-      <label class="field full"><span>${tr("detail.fixes")}</span><textarea id="f-fixes">${esc(e.fixes)}</textarea></label>
-      <label class="field full"><span>${tr("entry.negOf")}</span><input id="f-negof" value="${esc((e.negative_of || []).join(", "))}" /></label>
+      <label class="field"><span>${tr("field.notes")}</span><textarea id="f-notes">${esc(e.notes)}</textarea></label>
+      <label class="field"><span>${tr("detail.fixes")}</span><textarea id="f-fixes">${esc(e.fixes)}</textarea></label>
+      <label class="field"><span>${tr("entry.pairs")}</span><input id="f-pairs" value="${esc((e.pairs_with || []).join(", "))}" /></label>
+      <label class="field"><span>${tr("entry.negOf")}</span><input id="f-negof" value="${esc((e.negative_of || []).join(", "))}" /></label>
     </div>
     <p class="helper">${tr("entry.helper")}</p>
     <div class="modal-actions">
@@ -1697,8 +1703,18 @@ function openModal(html) {
   hideMenus();
   modalPrevFocus = document.activeElement;
   $("modal").innerHTML = html;
+  const modal = $("modal");
+  const heading = modal.querySelector("h2");
+  const actions = modal.querySelector(".modal-actions");
+  const body = document.createElement("div");
+  body.className = "modal-body";
+  Array.from(modal.childNodes).forEach((n) => {
+    if (n !== heading && n !== actions) body.appendChild(n);
+  });
+  if (heading) modal.insertBefore(body, heading.nextSibling);
+  else modal.insertBefore(body, modal.firstChild);
+  if (actions) modal.appendChild(actions);
   $("modal-back").classList.remove("hidden");
-  const heading = $("modal").querySelector("h2");
   if (heading) {
     heading.id = "modal-title";
     $("modal-back").setAttribute("aria-labelledby", "modal-title");
@@ -1970,8 +1986,14 @@ function bindEvents() {
   });
   initChipDrag();
 
+  let modalDownOnBack = false;
+  $("modal-back").addEventListener("pointerdown", (ev) => {
+    modalDownOnBack = ev.target === $("modal-back");
+  });
   $("modal-back").addEventListener("click", (ev) => {
-    if (ev.target === $("modal-back")) closeModal();
+    const ok = modalDownOnBack && ev.target === $("modal-back");
+    modalDownOnBack = false;
+    if (ok) closeModal();
   });
   document.addEventListener("keydown", (ev) => {
     const modalOpen = $("modal-back") && !$("modal-back").classList.contains("hidden");
