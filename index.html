@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>提示詞工作室 · Prompt Studio</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <div class="brand">
+        <h1>提示詞工作室</h1>
+        <small>AI 繪圖／動畫提示詞推薦與組詞工具 · Local prompt builder</small>
+      </div>
+      <div class="search-wrap">
+        <span class="search-ico" aria-hidden="true">⌕</span>
+        <input id="search" type="search" placeholder="搜尋英文 tag 或中文說明…" autocomplete="off" />
+        <div id="typeahead" class="typeahead" hidden></div>
+      </div>
+      <div class="top-actions">
+        <span id="status" class="status">載入中…</span>
+        <button type="button" class="btn" id="btn-cats">分類管理</button>
+        <button type="button" class="btn" id="btn-chars">角色卡</button>
+        <button type="button" class="btn" id="btn-tpls">模板</button>
+        <button type="button" class="btn" id="btn-export">匯出 JSON</button>
+        <button type="button" class="btn" id="btn-import">匯入 JSON</button>
+        <input id="import-file" type="file" accept="application/json,.json" hidden />
+      </div>
+    </header>
+
+    <div>
+      <nav id="catbar" class="catbar"></nav>
+      <div id="subbar" class="subbar"></div>
+    </div>
+
+    <main class="main">
+      <section class="col" id="list-col">
+        <h2>條目 <span id="list-count" class="muted"></span></h2>
+        <div class="row-actions">
+          <button type="button" class="btn primary" id="btn-add-entry">新增條目</button>
+          <label class="toggle"><input type="checkbox" id="show-archived" /> 顯示已封存</label>
+        </div>
+        <div id="entry-list" class="entry-list"></div>
+      </section>
+
+      <section class="col" id="detail-col">
+        <h2>說明與搭配</h2>
+        <div id="detail" class="detail">
+          <p class="empty">從左邊選一個標籤，或在上方搜尋。選好後可加入正向或負向組詞區。</p>
+        </div>
+      </section>
+
+      <section class="col" id="builder-col">
+        <h2>組詞區</h2>
+        <div class="row-actions">
+          <select id="char-select" title="插入角色卡"></select>
+          <button type="button" class="btn" id="btn-insert-char">插入角色卡</button>
+          <select id="tpl-select" title="套用模板"></select>
+          <button type="button" class="btn" id="btn-apply-tpl">套用模板</button>
+        </div>
+        <div class="builder-block">
+          <header>
+            <h2 style="color: var(--pos)">正向</h2>
+            <div>
+              <button type="button" class="btn pos" id="btn-copy-pos">複製正向</button>
+              <button type="button" class="btn ghost" id="btn-clear-pos">清空</button>
+            </div>
+          </header>
+          <div id="pos-chips" class="chips"></div>
+          <textarea id="pos-preview" class="preview" spellcheck="false" aria-label="正向預覽"></textarea>
+        </div>
+        <div class="builder-block">
+          <header>
+            <h2 style="color: var(--neg)">負向</h2>
+            <div>
+              <button type="button" class="btn neg" id="btn-copy-neg">複製負向</button>
+              <button type="button" class="btn ghost" id="btn-clear-neg">清空</button>
+            </div>
+          </header>
+          <div id="neg-chips" class="chips"></div>
+          <textarea id="neg-preview" class="preview" spellcheck="false" aria-label="負向預覽"></textarea>
+        </div>
+        <div class="row-actions">
+          <button type="button" class="btn primary" id="btn-copy-both">一次複製正負向</button>
+          <button type="button" class="btn" id="btn-save-tpl">存成模板</button>
+        </div>
+        <p class="helper">權重可在標籤旁直接改，複製時會寫成 (tag:1.2)。部分動畫模型請用完整句子寫動作，且不要把負向詞貼進沒有負向欄的模型。</p>
+      </section>
+    </main>
+  </div>
+
+  <div id="modal-back" class="modal-back hidden" role="dialog" aria-modal="true">
+    <div class="modal" id="modal"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

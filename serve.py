@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""提示詞工作室：本機伺服器（僅標準函式庫）。
+
+預設綁定 http://127.0.0.1:8765（可用 --port 或環境變數 PROMPT_STUDIO_PORT 更改）
+- 提供靜態頁面
+- 讀寫 data/dictionary.json；若尚未建立，則讀取 data/dictionary.sample.json
+- 每次寫入前，把舊檔備份到 data/_old/dictionary_YYYYMMDD_HHMMSS.json
+- 不做內容過濾：使用者可寫入任何條目、分類名稱與文字
+- 不硬刪：儲存時若舊 id 沒出現在新資料裡，改標 archived=true 後保留
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import uuid
+from datetime import datetime
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+try:
+    sys.stdout.reconfigure(line_buffering=True)
+except Exception:
+    pass
+
+ROOT = Path(__file__).resolve().parent
+DATA = ROOT / "data"
+DATA_FILE = DATA / "dictionary.json"
+SAMPLE_FILE = DATA / "dictionary.sample.json"
+OLD_DIR = DATA / "_old"
+HOST = "127.0.0.1"
+DEFAULT_PORT = 8765
+
+COLLECTIONS = ("categories", "subcategories", "entries", "templates", "characters")
+PREFIX = {
+    "categories": "cat_user",
+    "subcategories": "sub_user",
+    "entries": "e_user",
+    "templates": "t_user",
+    "characters": "c_user",
+}
+
+
+def now_iso() -> str:
+    return datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
+def today() -> str:
+    return datetime.now().astimezone().strftime("%Y-%m-%d")
+
+
+def backup() -> Path | None:
+    OLD_DIR.mkdir(parents=True, exist_ok=True)
+    if not DATA_FILE.exists():
+        return None
+    ts = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
+    dest = OLD_DIR / f"dictionary_{ts}.json"
+    n = 1
+    while dest.exists():
+        dest = OLD_DIR / f"dictionary_{ts}_{n}.json"
+        n += 1
+    shutil.copy2(DATA_FILE, dest)
+    return dest
+
+
+def resolve_port() -> int:
+    args = sys.argv[1:]
+    if "--port" in args:
+        i = args.index("--port")
+        if i + 1 >= len(args):
+            raise SystemExit("請提供 --port 埠號")
+        return int(args[i + 1])
+    env = os.environ.get("PROMPT_STUDIO_PORT")
+    if env:
+        return int(env)
+    return DEFAULT_PORT
+
+
+def dictionary_path() -> Path:
+    if DATA_FILE.exists():
+        return DATA_FILE
+    if SAMPLE_FILE.exists():
+        return SAMPLE_FILE
+    raise FileNotFoundError("找不到 data/dictionary.json 或 data/dictionary.sample.json")
+
+
+def load() -> dict:
+    with dictionary_path().open(encoding="utf-8") as f:
+        return json.load(f)
+
+
+def index_by_id(items: list) -> dict:
+    return {item["id"]: item for item in items if isinstance(item, dict) and item.get("id")}
+
+
+def ensure_id(item: dict, prefix: str) -> dict:
+    if not item.get("id"):
+        item["id"] = f"{prefix}_{uuid.uuid4().hex[:10]}"
+    return item
+
+
+def preserve_missing(old_items, new_items, prefix: str) -> list:
+    """Never hard-delete: omitted ids are kept with archived=true."""
+    old_map = index_by_id(old_items or [])
+    new_list = []
+    seen = set()
+    for item in new_items or []:
+        if not isinstance(item, dict):
+            raise ValueError("陣列項目必須是物件")
+        row = dict(item)
+        ensure_id(row, prefix)
+        seen.add(row["id"])
+        new_list.append(row)
+    for oid, old in old_map.items():
+        if oid not in seen:
+            kept = dict(old)
+            kept["archived"] = True
+            kept["updated"] = today()
+            new_list.append(kept)
+    return new_list
+
+
+def normalize_document(incoming, old=None) -> dict:
+    """Structural checks only. No content filtering on any text field."""
+    if not isinstance(incoming, dict):
+        raise ValueError("JSON 根層必須是物件")
+    doc = dict(incoming)
+    meta = dict(doc["meta"]) if isinstance(doc.get("meta"), dict) else {}
+    meta["updated"] = now_iso()
+    meta.setdefault("version", "1.0")
+    doc["meta"] = meta
+    old = old or {}
+    for key in COLLECTIONS:
+        items = doc.get(key, [])
+        if items is None:
+            items = []
+        if not isinstance(items, list):
+            raise ValueError(f"{key} 必須是陣列")
+        doc[key] = preserve_missing(old.get(key, []), items, PREFIX[key])
+
+    for cat in doc["categories"]:
+        if "assistant_use" not in cat:
+            cat["assistant_use"] = False if cat.get("source") == "user" else True
+        cat.setdefault("archived", False)
+        cat.setdefault("source", "user")
+        cat.setdefault("name", "")
+        cat.setdefault("notes", "")
+    for item in doc["subcategories"] + doc["entries"] + doc["templates"] + doc["characters"]:
+        item.setdefault("archived", False)
+        item.setdefault("source", "user")
+    for ch in doc["characters"]:
+        if ch.get("age") in (None, ""):
+            ch["age"] = 19
+        ch.setdefault("traits", [])
+        ch.setdefault("lora_trigger", "")
+        ch.setdefault("name", "")
+        ch.setdefault("notes", "")
+    return doc
+
+
+def atomic_write(doc: dict) -> None:
+    DATA.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+    fd, tmp = tempfile.mkstemp(dir=str(DATA), prefix=".dictionary.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(tmp, DATA_FILE)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(ROOT), **kwargs)
+
+    def log_message(self, fmt, *args):
+        sys.stdout.write("[%s] %s\n" % (self.log_date_time_string(), fmt % args))
+        sys.stdout.flush()
+
+    def _json(self, data, status=200):
+        body = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _err(self, status, msg):
+        self._json({"ok": False, "error": msg}, status)
+
+    def _read_json(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > 20 * 1024 * 1024:
+            raise ValueError("請求太大")
+        raw = self.rfile.read(length) if length else b""
+        if not raw:
+            raise ValueError("空的請求")
+        return json.loads(raw.decode("utf-8"))
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path in ("/api/dictionary", "/api/data"):
+            try:
+                self._json(load())
+            except Exception as exc:
+                self._err(500, str(exc))
+            return
+        if path == "/api/export":
+            try:
+                body = json.dumps(load(), ensure_ascii=False, indent=2).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header(
+                    "Content-Disposition",
+                    'attachment; filename="dictionary_export.json"',
+                )
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as exc:
+                self._err(500, str(exc))
+            return
+        if path == "/api/health":
+            self._json({"ok": True})
+            return
+        if path == "/":
+            self.path = "/index.html"
+        return SimpleHTTPRequestHandler.do_GET(self)
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        if path in ("/api/dictionary", "/api/data", "/api/import"):
+            try:
+                incoming = self._read_json()
+            except Exception as exc:
+                self._err(400, f"JSON 讀取失敗：{exc}")
+                return
+            try:
+                old = load() if DATA_FILE.exists() else {}
+                doc = normalize_document(incoming, old)
+                backup_path = backup()
+                atomic_write(doc)
+                self._json(
+                    {
+                        "ok": True,
+                        "updated": doc["meta"]["updated"],
+                        "backup": backup_path.name if backup_path else None,
+                        "counts": {k: len(doc.get(k, [])) for k in COLLECTIONS},
+                    }
+                )
+            except ValueError as exc:
+                self._err(400, str(exc))
+            except Exception as exc:
+                self._err(500, str(exc))
+            return
+        self._err(404, "not found")
+
+    def do_PUT(self):
+        self.do_POST()
+
+
+def main():
+    DATA.mkdir(parents=True, exist_ok=True)
+    OLD_DIR.mkdir(parents=True, exist_ok=True)
+    if not DATA_FILE.exists() and not SAMPLE_FILE.exists():
+        print("找不到 data/dictionary.json 或 data/dictionary.sample.json", file=sys.stderr)
+        sys.exit(1)
+    port = resolve_port()
+    source = dictionary_path()
+    server = ThreadingHTTPServer((HOST, port), Handler)
+    print(flush=True)
+    print("  提示詞工作室已啟動")
+    print(f"  請用瀏覽器開啟  http://{HOST}:{port}")
+    print(f"  讀取資料：{source}")
+    if source == SAMPLE_FILE:
+        print(f"  （尚未有 dictionary.json，目前使用範例詞庫；第一次儲存會寫入 {DATA_FILE}）")
+    print("  結束請按 Ctrl+C")
+    print(flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n已關閉。")
+        server.shutdown()
+
+
+if __name__ == "__main__":
+    main()

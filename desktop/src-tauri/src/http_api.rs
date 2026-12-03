@@ -1,0 +1,328 @@
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use crate::dictionary::{self, studio_root};
+
+pub static REVISION: AtomicU64 = AtomicU64::new(1);
+static SELF_CHECK: Mutex<Option<Value>> = Mutex::new(None);
+
+fn bump_revision() {
+    REVISION.fetch_add(1, Ordering::SeqCst);
+}
+
+pub fn take_self_check() -> Option<Value> {
+    SELF_CHECK.lock().ok().and_then(|mut g| g.take())
+}
+
+pub fn write_port_file(port: u16) -> Result<PathBuf, String> {
+    let path = studio_root()?.join("data").join("port.txt");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let body = format!("{port}\nhttp://127.0.0.1:{port}/\n");
+    std::fs::write(&path, body).map_err(|e| format!("無法寫入 port.txt: {e}"))?;
+    Ok(path)
+}
+
+pub fn bind_listener() -> Result<TcpListener, String> {
+    let mut last_err = "未知錯誤".to_string();
+    for port in 8765u16..8865 {
+        match TcpListener::bind(("127.0.0.1", port)) {
+            Ok(listener) => {
+                let _ = listener.set_nonblocking(false);
+                return Ok(listener);
+            }
+            Err(e) => last_err = e.to_string(),
+        }
+    }
+    Err(format!("無法在 127.0.0.1:8765–8864 綁定：{last_err}"))
+}
+
+pub fn start_server() -> Result<u16, String> {
+    let listener = bind_listener()?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| e.to_string())?
+        .port();
+    write_port_file(port)?;
+    // Ensure a revision exists from current file
+    if let Ok(doc) = dictionary::load() {
+        if let Some(updated) = doc.get("meta").and_then(|m| m.get("updated")).and_then(|v| v.as_str()) {
+            let _ = updated;
+        }
+    }
+    thread::spawn(move || {
+        for conn in listener.incoming() {
+            match conn {
+                Ok(stream) => {
+                    thread::spawn(move || {
+                        if let Err(err) = handle_client(stream) {
+                            let _ = append_log(&format!("http error: {err}"));
+                        }
+                    });
+                }
+                Err(_) => thread::sleep(Duration::from_millis(20)),
+            }
+        }
+    });
+    Ok(port)
+}
+
+fn append_log(line: &str) -> Result<(), String> {
+    let path = studio_root()?.join("data").join("ui.log");
+    let ts = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S");
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|e| e.to_string())?;
+    writeln!(file, "[{ts}] {line}").map_err(|e| e.to_string())
+}
+
+fn handle_client(mut stream: TcpStream) -> Result<(), String> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+    let (method, path, body, _) = read_request(&mut stream)?;
+    let path_only = path.split('?').next().unwrap_or(&path).to_string();
+
+    if method == "OPTIONS" {
+        return send(
+            &mut stream,
+            204,
+            "text/plain; charset=utf-8",
+            b"",
+        );
+    }
+
+    match (method.as_str(), path_only.as_str()) {
+        ("GET", "/api/health") => {
+            let doc = dictionary::load().ok();
+            let updated = doc
+                .as_ref()
+                .and_then(|d| d.get("meta"))
+                .and_then(|m| m.get("updated"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let entries = doc
+                .as_ref()
+                .and_then(|d| d.get("entries"))
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            let port = stream
+                .local_addr()
+                .map(|a| a.port())
+                .unwrap_or(0);
+            let payload = json!({
+                "ok": true,
+                "updated": updated,
+                "entries": entries,
+                "revision": REVISION.load(Ordering::SeqCst),
+                "port": port
+            });
+            send_json(&mut stream, 200, &payload)
+        }
+        ("GET", "/api/dictionary") | ("GET", "/api/data") => {
+            match dictionary::load() {
+                Ok(doc) => send_json(&mut stream, 200, &doc),
+                Err(err) => send_json(&mut stream, 500, &json!({"ok": false, "error": err})),
+            }
+        }
+        ("GET", "/api/export") => match dictionary::export_text() {
+            Ok(text) => send_bytes(
+                &mut stream,
+                200,
+                "application/json; charset=utf-8",
+                text.into_bytes(),
+                Some("attachment; filename=\"dictionary_export.json\""),
+            ),
+            Err(err) => send_json(&mut stream, 500, &json!({"ok": false, "error": err})),
+        },
+        ("POST", "/api/dictionary")
+        | ("PUT", "/api/dictionary")
+        | ("POST", "/api/data")
+        | ("POST", "/api/import") => {
+            match parse_json_body(&body) {
+                Ok(incoming) => match dictionary::save(incoming) {
+                    Ok(result) => {
+                        bump_revision();
+                        send_json(&mut stream, 200, &serde_json::to_value(result).unwrap_or(json!({"ok": true})))
+                    }
+                    Err(err) => send_json(&mut stream, 400, &json!({"ok": false, "error": err})),
+                },
+                Err(err) => send_json(&mut stream, 400, &json!({"ok": false, "error": err})),
+            }
+        }
+        ("POST", "/api/log") => {
+            let line = String::from_utf8_lossy(&body);
+            let _ = append_log(&line);
+            send_json(&mut stream, 200, &json!({"ok": true}))
+        }
+        ("POST", "/api/self-check-report") => {
+            match parse_json_body(&body) {
+                Ok(report) => {
+                    if let Ok(root) = studio_root() {
+                        let path = root.join("data").join("self-check.json");
+                        let pretty = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into());
+                        let _ = std::fs::write(path, pretty + "\n");
+                    }
+                    if let Ok(mut g) = SELF_CHECK.lock() {
+                        *g = Some(report.clone());
+                    }
+                    let _ = append_log(&format!("self-check: {report}"));
+                    send_json(&mut stream, 200, &json!({"ok": true}))
+                }
+                Err(err) => send_json(&mut stream, 400, &json!({"ok": false, "error": err})),
+            }
+        }
+        ("GET", "/") | ("GET", "/index.html") => serve_static(&mut stream, "index.html"),
+        ("GET", "/app.js") => serve_static(&mut stream, "app.js"),
+        ("GET", "/styles.css") => serve_static(&mut stream, "styles.css"),
+        ("GET", path) if path.starts_with("/desktop/src-tauri/icons/") => {
+            let name = path.trim_start_matches("/desktop/src-tauri/icons/");
+            if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-') {
+                serve_from(&mut stream, studio_root()?.join("desktop/src-tauri/icons").join(name))
+            } else {
+                send_json(&mut stream, 404, &json!({"ok": false, "error": "not found"}))
+            }
+        }
+        _ => send_json(&mut stream, 404, &json!({"ok": false, "error": "not found"})),
+    }
+}
+
+fn parse_json_body(body: &[u8]) -> Result<Value, String> {
+    if body.is_empty() {
+        return Err("空的請求".into());
+    }
+    serde_json::from_slice(body).map_err(|e| format!("JSON 讀取失敗：{e}"))
+}
+
+fn serve_static(stream: &mut TcpStream, name: &str) -> Result<(), String> {
+    serve_from(stream, studio_root()?.join(name))
+}
+
+fn serve_from(stream: &mut TcpStream, path: PathBuf) -> Result<(), String> {
+    let bytes = std::fs::read(&path).map_err(|e| format!("讀不到 {}: {e}", path.display()))?;
+    let ctype = match path.extension().and_then(|s| s.to_str()) {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("json") => "application/json; charset=utf-8",
+        Some("ico") => "image/x-icon",
+        Some("png") => "image/png",
+        _ => "application/octet-stream",
+    };
+    send_bytes(stream, 200, ctype, bytes, None)
+}
+
+fn cors_headers() -> String {
+    "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nCache-Control: no-store\r\n".into()
+}
+
+fn send(stream: &mut TcpStream, status: u16, ctype: &str, body: &[u8]) -> Result<(), String> {
+    send_bytes(stream, status, ctype, body.to_vec(), None)
+}
+
+fn send_json(stream: &mut TcpStream, status: u16, value: &Value) -> Result<(), String> {
+    let body = serde_json::to_vec_pretty(value).unwrap_or_else(|_| b"{}".to_vec());
+    send_bytes(stream, status, "application/json; charset=utf-8", body, None)
+}
+
+fn send_bytes(
+    stream: &mut TcpStream,
+    status: u16,
+    ctype: &str,
+    body: Vec<u8>,
+    disposition: Option<&str>,
+) -> Result<(), String> {
+    let reason = match status {
+        200 => "OK",
+        204 => "No Content",
+        400 => "Bad Request",
+        404 => "Not Found",
+        500 => "Internal Server Error",
+        _ => "OK",
+    };
+    let mut head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n{}",
+        body.len(),
+        cors_headers()
+    );
+    if let Some(d) = disposition {
+        head.push_str(&format!("Content-Disposition: {d}\r\n"));
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes()).map_err(|e| e.to_string())?;
+    if !body.is_empty() {
+        stream.write_all(&body).map_err(|e| e.to_string())?;
+    }
+    stream.flush().map_err(|e| e.to_string())
+}
+
+fn read_request(stream: &mut TcpStream) -> Result<(String, String, Vec<u8>, Vec<(String, String)>), String> {
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 4096];
+    let start = Instant::now();
+    loop {
+        if start.elapsed() > Duration::from_secs(30) {
+            return Err("讀取逾時".into());
+        }
+        let n = stream.read(&mut tmp).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+            break;
+        }
+        if buf.len() > 1024 * 1024 {
+            return Err("標頭過大".into());
+        }
+    }
+    let header_end = buf
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(|| "不完整的 HTTP 請求".to_string())?;
+    let header_bytes = &buf[..header_end];
+    let header_text = String::from_utf8_lossy(header_bytes);
+    let mut lines = header_text.split("\r\n");
+    let request_line = lines.next().unwrap_or("");
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("GET").to_uppercase();
+    let path = parts.next().unwrap_or("/").to_string();
+    let mut headers = Vec::new();
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
+        }
+    }
+    let content_length = headers
+        .iter()
+        .find(|(k, _)| k == "content-length")
+        .and_then(|(_, v)| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    if content_length > 20 * 1024 * 1024 {
+        return Err("請求太大".into());
+    }
+    let mut body = buf[header_end + 4..].to_vec();
+    while body.len() < content_length {
+        if start.elapsed() > Duration::from_secs(30) {
+            return Err("讀取逾時".into());
+        }
+        let n = stream.read(&mut tmp).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&tmp[..n]);
+    }
+    body.truncate(content_length);
+    Ok((method, path, body, headers))
+}

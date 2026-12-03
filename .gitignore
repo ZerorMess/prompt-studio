@@ -1,0 +1,29 @@
+# Local dictionary and runtime data (keep the sample)
+data/dictionary.json
+data/_old/
+data/port.txt
+data/ui.log
+data/self-check.json
+data/*.tmp
+data/.dictionary*.tmp
+
+# Build / dependencies
+**/node_modules/
+**/target/
+desktop/src-tauri/gen/
+desktop/web/
+.venv/
+__pycache__/
+*.pyc
+
+# Binaries
+*.exe
+
+# Backups / local install leftovers
+_old/
+_install/
+
+# OS
+.DS_Store
+Thumbs.db
+*.log

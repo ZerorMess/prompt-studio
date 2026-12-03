@@ -1,0 +1,1286 @@
+/* 提示詞工作室 · Prompt Studio
+ * 不做內容過濾：使用者可新增任何條目與分類名稱。
+ * 顯示時會跳脫 HTML，以免版面被特殊字元弄亂；存檔內容原樣保留。
+ */
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  data: null,
+  q: "",
+  catId: "all",
+  subId: "all",
+  showArchived: false,
+  selectedId: null,
+  typeaheadIndex: -1,
+  typeaheadItems: [],
+  positive: [],
+  negative: [],
+  saveState: "idle",
+  saveTimer: null,
+  panel: null,
+};
+
+function esc(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function today() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function uid(prefix) {
+  return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function cats(all = false) {
+  const list = (state.data.categories || []).slice();
+  list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || String(a.name).localeCompare(String(b.name), "zh-Hant"));
+  return all ? list : list.filter((c) => state.showArchived || !c.archived);
+}
+
+function subs(categoryId, all = false) {
+  const list = (state.data.subcategories || []).filter((s) => !categoryId || s.category_id === categoryId);
+  list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || String(a.name).localeCompare(String(b.name), "zh-Hant"));
+  return all ? list : list.filter((s) => state.showArchived || !s.archived);
+}
+
+function entries(all = false) {
+  const list = state.data.entries || [];
+  return all ? list : list.filter((e) => state.showArchived || !e.archived);
+}
+
+function catById(id) {
+  return (state.data.categories || []).find((c) => c.id === id);
+}
+
+function entryById(id) {
+  return (state.data.entries || []).find((e) => e.id === id);
+}
+
+function entryByTag(tag) {
+  return (state.data.entries || []).find((e) => e.tag === tag && !e.archived) ||
+    (state.data.entries || []).find((e) => e.tag === tag);
+}
+
+function hay(entry) {
+  const cat = catById(entry.category_id);
+  return [
+    entry.tag, entry.zh, entry.notes, entry.fixes, entry.subcategory, entry.category,
+    cat && cat.name, ...(entry.pairs_with || []),
+  ]
+    .filter(Boolean)
+    .join("\n")
+    .toLowerCase();
+}
+
+function matches(entry, q) {
+  if (!q) return true;
+  return hay(entry).includes(q.trim().toLowerCase());
+}
+
+function filteredEntries() {
+  return entries().filter((e) => {
+    if (state.catId !== "all" && e.category_id !== state.catId) return false;
+    if (state.subId !== "all" && e.subcategory_id !== state.subId) return false;
+    return matches(e, state.q);
+  });
+}
+
+function setStatus(kind, text) {
+  const el = $("status");
+  el.className = "status " + (kind || "");
+  el.textContent = text;
+}
+
+
+function getDesktopInvoke() {
+  const t = window.__TAURI__;
+  if (t && t.core && typeof t.core.invoke === "function") return t.core.invoke.bind(t.core);
+  if (t && typeof t.invoke === "function") return t.invoke.bind(t);
+  const intern = window.__TAURI_INTERNALS__;
+  if (intern && typeof intern.invoke === "function") return intern.invoke.bind(intern);
+  return null;
+}
+
+function isDesktopBridge() {
+  return !!getDesktopInvoke();
+}
+
+function desktopInvoke(cmd, args) {
+  const inv = getDesktopInvoke();
+  if (!inv) return Promise.reject(new Error("Tauri invoke 不可用"));
+  return inv(cmd, args || {});
+}
+
+function apiRoot() {
+  if (window.__PROMPT_STUDIO_API__) return String(window.__PROMPT_STUDIO_API__).replace(/\/$/, "");
+  if ((location.hostname === "127.0.0.1" || location.hostname === "localhost") && location.protocol.indexOf("http") === 0) {
+    return "";
+  }
+  return "";
+}
+
+async function apiFetch(path, options) {
+  const url = apiRoot() + path;
+  return fetch(url, Object.assign({ cache: "no-store" }, options || {}));
+}
+
+function reportError(err) {
+  window.__PS_LOAD_ERROR = String(err && err.message ? err.message : err);
+  try {
+    apiFetch("/api/log", {
+      method: "POST",
+      headers: { "Content-Type": "text/plain; charset=utf-8" },
+      body: "ui: " + window.__PS_LOAD_ERROR,
+    });
+  } catch (e) {}
+}
+
+function normalizeData(data) {
+  data.categories ||= [];
+  data.subcategories ||= [];
+  data.entries ||= [];
+  data.templates ||= [];
+  data.characters ||= [];
+  return data;
+}
+
+/* ---------- persistence ---------- */
+async function loadData() {
+  let lastErr = null;
+  try {
+    const res = await apiFetch("/api/dictionary");
+    if (res.ok) {
+      state.data = normalizeData(await res.json());
+      return;
+    }
+    lastErr = new Error("載入字典失敗 HTTP " + res.status);
+  } catch (err) {
+    lastErr = err;
+  }
+  if (isDesktopBridge()) {
+    state.data = normalizeData(await desktopInvoke("load_dictionary"));
+    return;
+  }
+  throw lastErr || new Error("無法載入字典");
+}
+
+function scheduleSave() {
+  state.saveState = "dirty";
+  setStatus("busy", "尚未儲存");
+  clearTimeout(state.saveTimer);
+  state.saveTimer = setTimeout(saveNow, 400);
+}
+
+async function saveNow() {
+  if (!state.data) return;
+  state.saveState = "saving";
+  setStatus("busy", "儲存中…");
+  try {
+    let lastSaveErr = null;
+    let out;
+    let saved = false;
+    try {
+      const res = await apiFetch("/api/dictionary", {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify(state.data),
+      });
+      out = await res.json();
+      if (res.ok && out && out.ok) saved = true;
+      else lastSaveErr = (out && out.error) || ("HTTP " + res.status);
+    } catch (err) {
+      lastSaveErr = err.message || String(err);
+    }
+    if (!saved && isDesktopBridge()) {
+      out = await desktopInvoke("save_dictionary", { doc: state.data });
+      if (!out || !out.ok) throw new Error((out && out.error) || "儲存失敗");
+      saved = true;
+    }
+    if (!saved) throw new Error(lastSaveErr || "儲存失敗");
+    state.saveState = "saved";
+    const t = new Date();
+    const hh = String(t.getHours()).padStart(2, "0");
+    const mm = String(t.getMinutes()).padStart(2, "0");
+    setStatus("ok", `已儲存 ${hh}:${mm}`);
+    if (out.updated && state.data.meta) state.data.meta.updated = out.updated;
+  } catch (err) {
+    state.saveState = "error";
+    setStatus("err", "儲存失敗：" + err.message);
+  }
+}
+
+/* ---------- render ---------- */
+function renderAll() {
+  renderCats();
+  renderSubs();
+  renderList();
+  renderDetail();
+  renderBuilder();
+  renderSelects();
+}
+
+function renderCats() {
+  const bar = $("catbar");
+  const items = [{ id: "all", name: "全部", assistant_use: true, archived: false }, ...cats()];
+  bar.innerHTML = items
+    .map((c) => {
+      const active = state.catId === c.id ? " active" : "";
+      const skip = c.id !== "all" && !c.assistant_use ? " skip" : "";
+      const flag =
+        c.id === "all"
+          ? ""
+          : `<span class="flag">${c.assistant_use ? "助手可用" : "助手跳過"}</span>`;
+      return `<button type="button" class="pill${active}${skip}" data-cat="${esc(c.id)}">${esc(c.name)}${flag}</button>`;
+    })
+    .join("") +
+    `<button type="button" class="pill" id="pill-add-cat">＋ 新增分類</button>`;
+  bar.querySelectorAll("[data-cat]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.catId = btn.getAttribute("data-cat");
+      state.subId = "all";
+      renderAll();
+    });
+  });
+  $("pill-add-cat").addEventListener("click", () => promptNewCategory());
+}
+
+function renderSubs() {
+  const bar = $("subbar");
+  if (state.catId === "all") {
+    bar.innerHTML = "";
+    return;
+  }
+  const list = subs(state.catId);
+  const pills = [
+    `<button type="button" class="chip${state.subId === "all" ? " active" : ""}" data-sub="all">全部</button>`,
+    ...list.map(
+      (s) =>
+        `<button type="button" class="chip${state.subId === s.id ? " active" : ""}" data-sub="${esc(s.id)}">${esc(s.name)}</button>`
+    ),
+    `<button type="button" class="chip" id="chip-add-sub">＋ 子分類</button>`,
+  ];
+  bar.innerHTML = pills.join("");
+  bar.querySelectorAll("[data-sub]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.subId = btn.getAttribute("data-sub");
+      renderList();
+    });
+  });
+  const add = $("chip-add-sub");
+  if (add) add.addEventListener("click", () => promptNewSubcategory(state.catId));
+}
+
+function renderList() {
+  const list = filteredEntries();
+  $("list-count").textContent = `（${list.length}）`;
+  $("entry-list").innerHTML = list
+    .map((e) => {
+      const sel = e.id === state.selectedId ? " selected" : "";
+      const arc = e.archived ? " archived" : "";
+      return `<button type="button" class="entry-item${sel}${arc}" data-id="${esc(e.id)}">
+        <div>
+          <div class="tag">${esc(e.tag)}</div>
+          <div class="zh">${esc(e.zh || "")}</div>
+        </div>
+        <div class="sub">${esc(e.subcategory || e.category || "")}${e.archived ? " · 已封存" : ""}</div>
+      </button>`;
+    })
+    .join("") || `<p class="muted">這個範圍沒有條目。可以新增一筆，或換個分類看看。</p>`;
+  $("entry-list").querySelectorAll("[data-id]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.selectedId = btn.getAttribute("data-id");
+      renderList();
+      renderDetail();
+    });
+  });
+}
+
+function renderDetail() {
+  const box = $("detail");
+  const e = entryById(state.selectedId);
+  if (!e) {
+    box.innerHTML = `<p class="empty">從左邊選一個標籤，或在上方搜尋。選好後可加入正向或負向組詞區。</p>`;
+    return;
+  }
+  const cat = catById(e.category_id);
+  const pairs = (e.pairs_with || [])
+    .map((t) => `<button type="button" class="pair" data-pair="${esc(t)}">${esc(t)}</button>`)
+    .join("") || `<span class="muted">（無）</span>`;
+  const negOf = (e.negative_of || []).map((t) => `<code>${esc(t)}</code>`).join("、") || "（無）";
+  const weight = e.weight_hint ? `<span class="weight-hint">建議權重 ${esc(e.weight_hint)}</span>` : "";
+  const assist = cat && !cat.assistant_use ? `<p class="muted">這個分類目前標記為「助手跳過」。</p>` : "";
+  box.innerHTML = `
+    <p class="htag">${esc(e.tag)}${weight}</p>
+    <p class="hzh">${esc(e.zh || "")}</p>
+    <p class="kv">${esc(e.category || "")} ／ ${esc(e.subcategory || "未分子類")} · ${esc(e.source || "")}${e.archived ? " · 已封存" : ""}</p>
+    ${assist}
+    <div class="box"><h3>說明</h3><div>${esc(e.notes || "（沒有額外說明）")}</div></div>
+    <div class="box"><h3>搭配／補強</h3><div>${pairs}</div></div>
+    <div class="box"><h3>常見跑掉怎麼修</h3><div>${esc(e.fixes || "（無）")}</div></div>
+    <div class="box"><h3>常作為這些詞的負向</h3><div>${negOf}</div></div>
+    <div class="row-actions">
+      <button type="button" class="btn pos" id="d-add-pos">加入正向</button>
+      <button type="button" class="btn neg" id="d-add-neg">加入負向</button>
+      <button type="button" class="btn" id="d-edit">編輯</button>
+      <button type="button" class="btn danger" id="d-archive">${e.archived ? "取消封存" : "封存"}</button>
+    </div>`;
+  $("d-add-pos").addEventListener("click", () => addTo("positive", e));
+  $("d-add-neg").addEventListener("click", () => addTo("negative", e));
+  $("d-edit").addEventListener("click", () => openEntryEditor(e));
+  $("d-archive").addEventListener("click", () => toggleArchive("entries", e.id));
+  box.querySelectorAll("[data-pair]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tag = btn.getAttribute("data-pair");
+      const found = entryByTag(tag);
+      if (found) {
+        state.selectedId = found.id;
+        renderList();
+        renderDetail();
+      } else {
+        addTo("positive", { tag, weight_hint: null });
+      }
+    });
+  });
+}
+
+function formatPrompt(list) {
+  return list
+    .map((item) => {
+      const w = Number(item.weight);
+      if (w && w !== 1) return `(${item.tag}:${w})`;
+      return item.tag;
+    })
+    .join(", ");
+}
+
+function renderBuilder() {
+  renderChipRow("pos-chips", state.positive, "pos", "positive");
+  renderChipRow("neg-chips", state.negative, "neg", "negative");
+  $("pos-preview").value = formatPrompt(state.positive);
+  $("neg-preview").value = formatPrompt(state.negative);
+}
+
+function renderChipRow(id, list, kind, which) {
+  const el = $(id);
+  el.innerHTML = list
+    .map(
+      (item, i) => `<span class="tagchip ${kind}">
+        <span>${esc(item.tag)}</span>
+        <input class="w" data-which="${which}" data-i="${i}" value="${esc(item.weight ?? "")}" title="權重，空白為 1" />
+        <button type="button" data-del="${which}" data-i="${i}" title="移除">×</button>
+      </span>`
+    )
+    .join("");
+  el.querySelectorAll("input.w").forEach((inp) => {
+    inp.addEventListener("change", () => {
+      const arr = state[inp.getAttribute("data-which")];
+      const i = Number(inp.getAttribute("data-i"));
+      const v = inp.value.trim();
+      arr[i].weight = v === "" ? null : Number(v);
+      renderBuilder();
+    });
+  });
+  el.querySelectorAll("[data-del]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const arr = state[btn.getAttribute("data-del")];
+      arr.splice(Number(btn.getAttribute("data-i")), 1);
+      renderBuilder();
+    });
+  });
+}
+
+function renderSelects() {
+  const chars = (state.data.characters || []).filter((c) => state.showArchived || !c.archived);
+  $("char-select").innerHTML =
+    `<option value="">選擇角色卡…</option>` +
+    chars.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}（${esc(c.age ?? 19)}）</option>`).join("");
+  const tpls = (state.data.templates || []).filter((t) => state.showArchived || !t.archived);
+  $("tpl-select").innerHTML =
+    `<option value="">選擇模板…</option>` +
+    tpls.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("");
+}
+
+function addTo(which, entry) {
+  const list = state[which];
+  if (list.some((x) => x.tag === entry.tag)) return;
+  list.push({ tag: entry.tag, weight: entry.weight_hint ?? null });
+  renderBuilder();
+}
+
+/* ---------- typeahead ---------- */
+function updateTypeahead() {
+  const box = $("typeahead");
+  const q = state.q.trim();
+  if (!q) {
+    closeTypeahead();
+    state.typeaheadItems = [];
+    return;
+  }
+  const items = entries()
+    .filter((e) => matches(e, q))
+    .slice(0, 40);
+  state.typeaheadItems = items;
+  if (!items.length) {
+    box.innerHTML = `<div class="muted" style="padding:8px 12px">沒有符合的條目，可直接新增。</div>`;
+    box.hidden = false;
+    box.classList.add("open");
+    return;
+  }
+  if (state.typeaheadIndex >= items.length) state.typeaheadIndex = items.length - 1;
+  box.innerHTML = items
+    .map((e, i) => {
+      const active = i === state.typeaheadIndex ? " active" : "";
+      return `<button type="button" class="${active}" data-i="${i}">
+        <span class="tag">${esc(e.tag)}</span><span class="zh">${esc(e.zh || "")}</span>
+        <span class="meta">${esc(e.category || "")} ／ ${esc(e.subcategory || "")}</span>
+      </button>`;
+    })
+    .join("");
+  box.classList.add("open");
+  box.hidden = false;
+  box.querySelectorAll("button[data-i]").forEach((btn) => {
+    btn.addEventListener("mousedown", (ev) => {
+      ev.preventDefault();
+      pickTypeahead(Number(btn.getAttribute("data-i")));
+    });
+  });
+  scrollTypeaheadActive();
+}
+
+function closeTypeahead() {
+  const box = $("typeahead");
+  if (!box) return;
+  box.classList.remove("open");
+  box.hidden = true;
+}
+
+function highlightTypeahead(index) {
+  const box = $("typeahead");
+  if (!box || !state.typeaheadItems.length || box.hidden || !box.classList.contains("open")) {
+    updateTypeahead();
+  }
+  const count = state.typeaheadItems.length;
+  if (!count) return;
+  if (index < 0) index = count - 1;
+  else if (index >= count) index = 0;
+  state.typeaheadIndex = index;
+  box.querySelectorAll("button[data-i]").forEach((btn, i) => {
+    btn.classList.toggle("active", i === state.typeaheadIndex);
+  });
+  scrollTypeaheadActive();
+}
+
+function scrollTypeaheadActive() {
+  const box = $("typeahead");
+  if (!box) return;
+  const activeEl = box.querySelector("button.active") ||
+    box.querySelector('button[data-i="' + state.typeaheadIndex + '"]');
+  if (activeEl && typeof activeEl.scrollIntoView === "function") {
+    activeEl.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function pickTypeahead(i) {
+  const e = state.typeaheadItems[i];
+  if (!e) return;
+  state.selectedId = e.id;
+  state.typeaheadIndex = -1;
+  $("typeahead").classList.remove("open");
+  $("typeahead").hidden = true;
+  renderList();
+  renderDetail();
+}
+
+/* ---------- categories / entries mutations ---------- */
+function promptNewCategory() {
+  const name = window.prompt("新的頂層分類名稱：");
+  if (name === null) return;
+  const trimmed = name.trim();
+  if (!trimmed) return;
+  const order = (state.data.categories || []).reduce((m, c) => Math.max(m, c.order || 0), 0) + 1;
+  const cat = {
+    id: uid("cat_user"),
+    name: trimmed,
+    assistant_use: false,
+    source: "user",
+    order,
+    notes: "",
+    updated: today(),
+    archived: false,
+  };
+  state.data.categories.push(cat);
+  state.catId = cat.id;
+  state.subId = "all";
+  scheduleSave();
+  renderAll();
+}
+
+function promptNewSubcategory(categoryId) {
+  if (!categoryId || categoryId === "all") return;
+  const name = window.prompt("新的子分類名稱：");
+  if (name === null) return;
+  const trimmed = name.trim();
+  if (!trimmed) return;
+  const order = subs(categoryId, true).reduce((m, s) => Math.max(m, s.order || 0), 0) + 1;
+  const sub = {
+    id: uid("sub_user"),
+    category_id: categoryId,
+    name: trimmed,
+    source: "user",
+    order,
+    notes: "",
+    updated: today(),
+    archived: false,
+  };
+  state.data.subcategories.push(sub);
+  state.subId = sub.id;
+  scheduleSave();
+  renderAll();
+}
+
+function toggleArchive(collection, id) {
+  const item = (state.data[collection] || []).find((x) => x.id === id);
+  if (!item) return;
+  item.archived = !item.archived;
+  item.updated = today();
+  scheduleSave();
+  renderAll();
+}
+
+function syncEntryCategoryNames(entry) {
+  const cat = catById(entry.category_id);
+  entry.category = cat ? cat.name : entry.category || "";
+  const sub = (state.data.subcategories || []).find((s) => s.id === entry.subcategory_id);
+  entry.subcategory = sub ? sub.name : entry.subcategory || "";
+}
+
+function openEntryEditor(existing) {
+  const isNew = !existing;
+  const e = existing
+    ? { ...existing, pairs_with: [...(existing.pairs_with || [])], negative_of: [...(existing.negative_of || [])] }
+    : {
+        id: uid("e_user"),
+        tag: "",
+        zh: "",
+        category_id: state.catId !== "all" ? state.catId : (cats()[0] && cats()[0].id) || "",
+        subcategory_id: state.subId !== "all" ? state.subId : "",
+        notes: "",
+        pairs_with: [],
+        fixes: "",
+        negative_of: [],
+        weight_hint: null,
+        source: "user",
+        updated: today(),
+        archived: false,
+      };
+  const catOpts = cats(true)
+    .map((c) => `<option value="${esc(c.id)}" ${c.id === e.category_id ? "selected" : ""}>${esc(c.name)}</option>`)
+    .join("");
+  const buildSubOpts = (cid) =>
+    `<option value="">（無）</option>` +
+    subs(cid, true)
+      .map((s) => `<option value="${esc(s.id)}" ${s.id === e.subcategory_id ? "selected" : ""}>${esc(s.name)}</option>`)
+      .join("");
+  openModal(`
+    <h2>${isNew ? "新增條目" : "編輯條目"}</h2>
+    <div class="form-grid">
+      <label class="field"><span>英文 tag 或寫法</span><input id="f-tag" value="${esc(e.tag)}" /></label>
+      <label class="field"><span>中文說明</span><input id="f-zh" value="${esc(e.zh)}" /></label>
+      <label class="field"><span>頂層分類</span>
+        <select id="f-cat">${catOpts}</select>
+      </label>
+      <label class="field"><span>子分類</span>
+        <select id="f-sub">${buildSubOpts(e.category_id)}</select>
+      </label>
+      <label class="field"><span>建議權重（可空白）</span><input id="f-weight" value="${esc(e.weight_hint ?? "")}" /></label>
+      <label class="field"><span>來源</span><input value="${esc(isNew ? "user" : e.source || "")}" disabled /></label>
+      <label class="field full"><span>說明</span><textarea id="f-notes">${esc(e.notes)}</textarea></label>
+      <label class="field full"><span>搭配／補強（逗號分隔）</span><input id="f-pairs" value="${esc((e.pairs_with || []).join(", "))}" /></label>
+      <label class="field full"><span>常見跑掉怎麼修</span><textarea id="f-fixes">${esc(e.fixes)}</textarea></label>
+      <label class="field full"><span>常作為這些詞的負向（逗號分隔）</span><input id="f-negof" value="${esc((e.negative_of || []).join(", "))}" /></label>
+    </div>
+    <p class="helper">分類下拉最下方可選「新增分類／子分類」。內容不會被過濾，你要寫什麼都可以。</p>
+    <div class="modal-actions">
+      <button type="button" class="btn" id="f-new-cat">新增分類</button>
+      <button type="button" class="btn" id="f-new-sub">新增子分類</button>
+      <button type="button" class="btn ghost" id="f-cancel">取消</button>
+      <button type="button" class="btn primary" id="f-save">儲存</button>
+    </div>
+  `);
+  const refreshSubs = () => {
+    $("f-sub").innerHTML = buildSubOpts($("f-cat").value);
+  };
+  $("f-cat").addEventListener("change", refreshSubs);
+  $("f-new-cat").addEventListener("click", () => {
+    promptNewCategory();
+    closeModal();
+    openEntryEditor(isNew ? null : entryById(e.id));
+  });
+  $("f-new-sub").addEventListener("click", () => {
+    const cid = $("f-cat").value;
+    if (!cid) return;
+    promptNewSubcategory(cid);
+    closeModal();
+    const latest = isNew ? { ...e, category_id: cid } : entryById(e.id);
+    openEntryEditor(isNew ? latest : latest);
+  });
+  $("f-cancel").addEventListener("click", closeModal);
+  $("f-save").addEventListener("click", () => {
+    const tag = $("f-tag").value; // no trim-required filter beyond empty check
+    if (!String(tag).trim()) {
+      window.alert("請至少填英文 tag 或寫法。");
+      return;
+    }
+    const weightRaw = $("f-weight").value.trim();
+    const split = (s) =>
+      String(s)
+        .split(/[,，]/)
+        .map((x) => x.trim())
+        .filter((x) => x.length);
+    const row = isNew ? e : entryById(e.id);
+    if (!row) return;
+    row.tag = $("f-tag").value;
+    row.zh = $("f-zh").value;
+    row.category_id = $("f-cat").value;
+    row.subcategory_id = $("f-sub").value || "";
+    row.notes = $("f-notes").value;
+    row.fixes = $("f-fixes").value;
+    row.pairs_with = split($("f-pairs").value);
+    row.negative_of = split($("f-negof").value);
+    row.weight_hint = weightRaw === "" ? null : Number(weightRaw);
+    row.updated = today();
+    if (isNew) {
+      row.source = "user";
+      state.data.entries.push(row);
+    }
+    syncEntryCategoryNames(row);
+    state.selectedId = row.id;
+    scheduleSave();
+    closeModal();
+    renderAll();
+  });
+}
+
+function openCategoryManager() {
+  const rows = cats(true)
+    .map((c) => {
+      const subList = subs(c.id, true)
+        .map(
+          (s) => `<div class="muted" style="margin:4px 0 0 8px">
+            <code>${esc(s.name)}</code>
+            ${s.archived ? "（已封存）" : ""}
+            <button type="button" class="btn ghost" data-ren-sub="${esc(s.id)}">改名</button>
+            <button type="button" class="btn ghost" data-arc-sub="${esc(s.id)}">${s.archived ? "取消封存" : "封存"}</button>
+          </div>`
+        )
+        .join("");
+      return `<div class="cat-row ${c.archived ? "archived" : ""}">
+        <header>
+          <strong>${esc(c.name)}</strong>
+          <span class="muted">${esc(c.source || "")}${c.archived ? " · 已封存" : ""}</span>
+          <label class="check">
+            <input type="checkbox" data-assist="${esc(c.id)}" ${c.assistant_use ? "checked" : ""} />
+            助手可使用
+          </label>
+          <button type="button" class="btn" data-ren-cat="${esc(c.id)}">改名</button>
+          <button type="button" class="btn" data-add-sub="${esc(c.id)}">＋ 子分類</button>
+          <button type="button" class="btn danger" data-arc-cat="${esc(c.id)}">${c.archived ? "取消封存" : "封存"}</button>
+        </header>
+        ${subList || `<p class="muted">還沒有子分類。</p>`}
+      </div>`;
+    })
+    .join("");
+  openModal(`
+    <h2>分類管理</h2>
+    <p class="helper">「助手可使用」關閉時，助手整理或套用提示詞會跳過這個分類。你自己新建的分類預設為關閉，可隨時打開。封存是軟刪除，不會真正刪掉。</p>
+    ${rows || `<p class="muted">還沒有分類。</p>`}
+    <div class="modal-actions">
+      <button type="button" class="btn primary" id="cm-add">新增頂層分類</button>
+      <button type="button" class="btn" id="cm-close">關閉</button>
+    </div>
+  `);
+  $("modal").querySelectorAll("[data-assist]").forEach((inp) => {
+    inp.addEventListener("change", () => {
+      const c = catById(inp.getAttribute("data-assist"));
+      if (!c) return;
+      c.assistant_use = inp.checked;
+      c.updated = today();
+      scheduleSave();
+      renderCats();
+    });
+  });
+  $("modal").querySelectorAll("[data-ren-cat]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const c = catById(btn.getAttribute("data-ren-cat"));
+      if (!c) return;
+      const name = window.prompt("分類新名稱：", c.name);
+      if (name === null) return;
+      c.name = name;
+      c.updated = today();
+      (state.data.entries || []).forEach((e) => {
+        if (e.category_id === c.id) e.category = c.name;
+      });
+      scheduleSave();
+      openCategoryManager();
+      renderAll();
+    });
+  });
+  $("modal").querySelectorAll("[data-arc-cat]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      toggleArchive("categories", btn.getAttribute("data-arc-cat"));
+      openCategoryManager();
+    });
+  });
+  $("modal").querySelectorAll("[data-add-sub]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      promptNewSubcategory(btn.getAttribute("data-add-sub"));
+      openCategoryManager();
+    });
+  });
+  $("modal").querySelectorAll("[data-ren-sub]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const s = (state.data.subcategories || []).find((x) => x.id === btn.getAttribute("data-ren-sub"));
+      if (!s) return;
+      const name = window.prompt("子分類新名稱：", s.name);
+      if (name === null) return;
+      s.name = name;
+      s.updated = today();
+      (state.data.entries || []).forEach((e) => {
+        if (e.subcategory_id === s.id) e.subcategory = s.name;
+      });
+      scheduleSave();
+      openCategoryManager();
+      renderAll();
+    });
+  });
+  $("modal").querySelectorAll("[data-arc-sub]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      toggleArchive("subcategories", btn.getAttribute("data-arc-sub"));
+      openCategoryManager();
+    });
+  });
+  $("cm-add").addEventListener("click", () => {
+    promptNewCategory();
+    openCategoryManager();
+  });
+  $("cm-close").addEventListener("click", closeModal);
+}
+
+function openTemplateManager() {
+  const rows = (state.data.templates || [])
+    .map((t) => {
+      if (!state.showArchived && t.archived) return "";
+      return `<div class="tpl-row">
+        <header>
+          <strong>${esc(t.name)}</strong>
+          <span class="muted">${esc(t.source || "")}${t.archived ? " · 已封存" : ""}</span>
+          <button type="button" class="btn" data-apply="${esc(t.id)}">套用</button>
+          <button type="button" class="btn" data-edit="${esc(t.id)}">編輯</button>
+          <button type="button" class="btn danger" data-arc="${esc(t.id)}">${t.archived ? "取消封存" : "封存"}</button>
+        </header>
+        <p class="muted">${esc(t.notes || "")}</p>
+        <p class="muted">正向 ${ (t.positive || []).length } · 負向 ${ (t.negative || []).length }</p>
+      </div>`;
+    })
+    .join("");
+  openModal(`
+    <h2>模板</h2>
+    <p class="helper">模板是一組命名好的正負向標籤。套用時會附加到組詞區（不覆蓋已有內容，除非你先清空）。</p>
+    ${rows || `<p class="muted">還沒有模板。</p>`}
+    <div class="modal-actions">
+      <button type="button" class="btn primary" id="tm-new">從目前組詞存成模板</button>
+      <button type="button" class="btn" id="tm-close">關閉</button>
+    </div>
+  `);
+  $("modal").querySelectorAll("[data-apply]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyTemplate(btn.getAttribute("data-apply"));
+      closeModal();
+    });
+  });
+  $("modal").querySelectorAll("[data-arc]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      toggleArchive("templates", btn.getAttribute("data-arc"));
+      openTemplateManager();
+    });
+  });
+  $("modal").querySelectorAll("[data-edit]").forEach((btn) => {
+    const t = (state.data.templates || []).find((x) => x.id === btn.getAttribute("data-edit"));
+    if (!t) return;
+    btn.addEventListener("click", () => editTemplate(t));
+  });
+  $("tm-new").addEventListener("click", saveCurrentAsTemplate);
+  $("tm-close").addEventListener("click", closeModal);
+}
+
+function editTemplate(t) {
+  openModal(`
+    <h2>編輯模板</h2>
+    <div class="form-grid">
+      <label class="field full"><span>名稱</span><input id="t-name" value="${esc(t.name)}" /></label>
+      <label class="field full"><span>說明</span><textarea id="t-notes">${esc(t.notes || "")}</textarea></label>
+      <label class="field full"><span>正向（逗號分隔）</span><textarea id="t-pos">${esc((t.positive || []).join(", "))}</textarea></label>
+      <label class="field full"><span>負向（逗號分隔）</span><textarea id="t-neg">${esc((t.negative || []).join(", "))}</textarea></label>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn ghost" id="t-cancel">取消</button>
+      <button type="button" class="btn primary" id="t-save">儲存</button>
+    </div>
+  `);
+  $("t-cancel").addEventListener("click", () => openTemplateManager());
+  $("t-save").addEventListener("click", () => {
+    const split = (s) =>
+      String(s)
+        .split(/[,，]/)
+        .map((x) => x.trim())
+        .filter((x) => x.length);
+    t.name = $("t-name").value;
+    t.notes = $("t-notes").value;
+    t.positive = split($("t-pos").value);
+    t.negative = split($("t-neg").value);
+    t.updated = today();
+    scheduleSave();
+    openTemplateManager();
+    renderSelects();
+  });
+}
+
+function saveCurrentAsTemplate() {
+  const name = window.prompt("模板名稱：");
+  if (name === null) return;
+  const trimmed = name.trim();
+  if (!trimmed) return;
+  state.data.templates.push({
+    id: uid("t_user"),
+    name: trimmed,
+    positive: state.positive.map((x) => x.tag),
+    negative: state.negative.map((x) => x.tag),
+    notes: "",
+    source: "user",
+    updated: today(),
+    archived: false,
+  });
+  scheduleSave();
+  renderSelects();
+  window.alert("已存成模板。");
+}
+
+function applyTemplate(id) {
+  const t = (state.data.templates || []).find((x) => x.id === id);
+  if (!t) return;
+  (t.positive || []).forEach((tag) => {
+    const found = entryByTag(tag);
+    addTo("positive", found || { tag, weight_hint: null });
+  });
+  (t.negative || []).forEach((tag) => {
+    const found = entryByTag(tag);
+    addTo("negative", found || { tag, weight_hint: null });
+  });
+}
+
+function openCharacterManager() {
+  const rows = (state.data.characters || [])
+    .map((c) => {
+      if (!state.showArchived && c.archived) return "";
+      return `<div class="char-row">
+        <header>
+          <strong>${esc(c.name)}</strong>
+          <span class="muted">年齡 ${esc(c.age ?? 19)} · ${esc(c.source || "")}${c.archived ? " · 已封存" : ""}</span>
+          <button type="button" class="btn" data-ins="${esc(c.id)}">插入組詞區</button>
+          <button type="button" class="btn" data-edit="${esc(c.id)}">編輯</button>
+          <button type="button" class="btn danger" data-arc="${esc(c.id)}">${c.archived ? "取消封存" : "封存"}</button>
+        </header>
+        <p class="muted">LoRA：${esc(c.lora_trigger || "（無）")}</p>
+        <p class="muted">固定特徵：${esc((c.traits || []).join(", ") || "（無）")}</p>
+        <p class="muted">${esc(c.notes || "")}</p>
+      </div>`;
+    })
+    .join("");
+  openModal(`
+    <h2>角色卡</h2>
+    <p class="helper">角色卡會把 LoRA 觸發詞、年齡與固定特徵插到正向最前面。年齡預設 19。</p>
+    ${rows || `<p class="muted">還沒有角色卡。</p>`}
+    <div class="modal-actions">
+      <button type="button" class="btn primary" id="ch-new">新增角色卡</button>
+      <button type="button" class="btn" id="ch-close">關閉</button>
+    </div>
+  `);
+  $("modal").querySelectorAll("[data-ins]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      insertCharacter(btn.getAttribute("data-ins"));
+      closeModal();
+    });
+  });
+  $("modal").querySelectorAll("[data-edit]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const c = (state.data.characters || []).find((x) => x.id === btn.getAttribute("data-edit"));
+      if (c) editCharacter(c);
+    });
+  });
+  $("modal").querySelectorAll("[data-arc]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      toggleArchive("characters", btn.getAttribute("data-arc"));
+      openCharacterManager();
+    });
+  });
+  $("ch-new").addEventListener("click", () =>
+    editCharacter({
+      id: uid("c_user"),
+      name: "",
+      age: 19,
+      lora_trigger: "",
+      traits: ["19-year-old adult woman", "mature body", "adult proportions"],
+      notes: "",
+      source: "user",
+      updated: today(),
+      archived: false,
+      _new: true,
+    })
+  );
+  $("ch-close").addEventListener("click", closeModal);
+}
+
+function editCharacter(c) {
+  openModal(`
+    <h2>${c._new ? "新增角色卡" : "編輯角色卡"}</h2>
+    <div class="form-grid">
+      <label class="field"><span>名稱</span><input id="c-name" value="${esc(c.name)}" /></label>
+      <label class="field"><span>年齡</span><input id="c-age" type="number" value="${esc(c.age ?? 19)}" /></label>
+      <label class="field full"><span>LoRA 觸發詞</span><input id="c-lora" value="${esc(c.lora_trigger || "")}" /></label>
+      <label class="field full"><span>固定特徵（逗號分隔）</span><textarea id="c-traits">${esc((c.traits || []).join(", "))}</textarea></label>
+      <label class="field full"><span>備註</span><textarea id="c-notes">${esc(c.notes || "")}</textarea></label>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn ghost" id="c-cancel">取消</button>
+      <button type="button" class="btn primary" id="c-save">儲存</button>
+    </div>
+  `);
+  $("c-cancel").addEventListener("click", openCharacterManager);
+  $("c-save").addEventListener("click", () => {
+    const split = (s) =>
+      String(s)
+        .split(/[,，]/)
+        .map((x) => x.trim())
+        .filter((x) => x.length);
+    const row = c._new ? { ...c } : (state.data.characters || []).find((x) => x.id === c.id);
+    if (!row) return;
+    row.name = $("c-name").value;
+    const age = Number($("c-age").value);
+    row.age = Number.isFinite(age) ? age : 19;
+    row.lora_trigger = $("c-lora").value;
+    row.traits = split($("c-traits").value);
+    row.notes = $("c-notes").value;
+    row.updated = today();
+    delete row._new;
+    if (c._new) {
+      row.source = "user";
+      state.data.characters.push(row);
+    }
+    scheduleSave();
+    openCharacterManager();
+    renderSelects();
+  });
+}
+
+function insertCharacter(id) {
+  const c = (state.data.characters || []).find((x) => x.id === id);
+  if (!c) return;
+  const front = [];
+  if (c.lora_trigger && String(c.lora_trigger).trim()) {
+    front.push({ tag: String(c.lora_trigger).trim(), weight: null });
+  }
+  const age = c.age ?? 19;
+  const ageTag = `${age}-year-old adult woman`;
+  front.push({ tag: ageTag, weight: null });
+  (c.traits || []).forEach((t) => {
+    if (t && t !== ageTag) front.push({ tag: t, weight: null });
+  });
+  const exist = new Set(state.positive.map((x) => x.tag));
+  const add = front.filter((x) => !exist.has(x.tag));
+  state.positive = add.concat(state.positive);
+  renderBuilder();
+}
+
+/* ---------- modal / clipboard / import-export ---------- */
+function openModal(html) {
+  $("modal").innerHTML = html;
+  $("modal-back").classList.remove("hidden");
+}
+
+function closeModal() {
+  $("modal-back").classList.add("hidden");
+  $("modal").innerHTML = "";
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text || "");
+    setStatus("ok", "已複製");
+  } catch {
+    window.prompt("請手動複製：", text || "");
+  }
+}
+
+async function importJsonFile(file) {
+  const text = await file.text();
+  let incoming;
+  try {
+    incoming = JSON.parse(text);
+  } catch (err) {
+    window.alert("這不是有效的 JSON：" + err.message);
+    return;
+  }
+  if (!window.confirm("匯入會覆蓋目前的工作資料（舊檔會先備份到 data\\_old）。確定嗎？")) return;
+  try {
+    let out;
+    if (isDesktopBridge()) {
+      out = await desktopInvoke("import_dictionary", { doc: incoming });
+      if (!out || !out.ok) throw new Error((out && out.error) || "匯入失敗");
+    } else {
+      const res = await apiFetch("/api/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify(incoming),
+      });
+      out = await res.json();
+      if (!res.ok || !out.ok) throw new Error(out.error || "匯入失敗");
+    }
+    await loadData();
+    state.selectedId = null;
+    renderAll();
+    setStatus("ok", "已匯入（舊檔已備份）");
+  } catch (err) {
+    window.alert("匯入失敗：" + err.message);
+  }
+}
+
+/* ---------- events ---------- */
+function bindEvents() {
+  const search = $("search");
+  search.addEventListener("input", () => {
+    state.q = search.value;
+    state.typeaheadIndex = 0;
+    updateTypeahead();
+    renderList();
+  });
+  search.addEventListener("keydown", (ev) => {
+    if (ev.key === "ArrowDown") {
+      ev.preventDefault();
+      if (!state.typeaheadItems.length) updateTypeahead();
+      const cur = state.typeaheadIndex < 0 ? -1 : state.typeaheadIndex;
+      highlightTypeahead(cur + 1);
+    } else if (ev.key === "ArrowUp") {
+      ev.preventDefault();
+      if (!state.typeaheadItems.length) updateTypeahead();
+      const cur = state.typeaheadIndex < 0 ? 0 : state.typeaheadIndex;
+      highlightTypeahead(cur - 1);
+    } else if (ev.key === "Home" && state.typeaheadItems.length) {
+      ev.preventDefault();
+      highlightTypeahead(0);
+    } else if (ev.key === "End" && state.typeaheadItems.length) {
+      ev.preventDefault();
+      highlightTypeahead(state.typeaheadItems.length - 1);
+    } else if (ev.key === "Enter") {
+      ev.preventDefault();
+      if (state.typeaheadItems.length) {
+        const i = state.typeaheadIndex < 0 ? 0 : state.typeaheadIndex;
+        const e = state.typeaheadItems[i];
+        pickTypeahead(i);
+        if (ev.shiftKey) addTo("negative", e);
+        else addTo("positive", e);
+      }
+    } else if (ev.key === "Escape") {
+      ev.preventDefault();
+      closeTypeahead();
+      state.typeaheadIndex = -1;
+    }
+  });
+search.addEventListener("blur", () => {
+    setTimeout(() => {
+      closeTypeahead();
+    }, 150);
+  });
+
+  $("show-archived").addEventListener("change", (ev) => {
+    state.showArchived = ev.target.checked;
+    renderAll();
+  });
+  $("btn-add-entry").addEventListener("click", () => openEntryEditor(null));
+  $("btn-cats").addEventListener("click", openCategoryManager);
+  $("btn-chars").addEventListener("click", openCharacterManager);
+  $("btn-tpls").addEventListener("click", openTemplateManager);
+  $("btn-export").addEventListener("click", async () => {
+    if (isDesktopBridge()) {
+      try {
+        const text = await desktopInvoke("export_dictionary_text");
+        const blob = new Blob([text], { type: "application/json; charset=utf-8" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "dictionary_export.json";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        setStatus("ok", "已匯出");
+      } catch (err) {
+        window.alert("匯出失敗：" + err);
+      }
+      return;
+    }
+    window.location.href = "/api/export";
+  });
+  $("btn-import").addEventListener("click", () => $("import-file").click());
+  $("import-file").addEventListener("change", (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    ev.target.value = "";
+    if (file) importJsonFile(file);
+  });
+  $("btn-insert-char").addEventListener("click", () => {
+    const id = $("char-select").value;
+    if (id) insertCharacter(id);
+  });
+  $("btn-apply-tpl").addEventListener("click", () => {
+    const id = $("tpl-select").value;
+    if (id) applyTemplate(id);
+  });
+  $("btn-copy-pos").addEventListener("click", () => copyText(formatPrompt(state.positive)));
+  $("btn-copy-neg").addEventListener("click", () => copyText(formatPrompt(state.negative)));
+  $("btn-copy-both").addEventListener("click", () => {
+    const pos = formatPrompt(state.positive);
+    const neg = formatPrompt(state.negative);
+    copyText(`正向：\n${pos}\n\n負向：\n${neg}`);
+  });
+  $("btn-clear-pos").addEventListener("click", () => {
+    state.positive = [];
+    renderBuilder();
+  });
+  $("btn-clear-neg").addEventListener("click", () => {
+    state.negative = [];
+    renderBuilder();
+  });
+  $("btn-save-tpl").addEventListener("click", saveCurrentAsTemplate);
+
+  $("pos-preview").addEventListener("change", () => {
+    state.positive = parsePreview($("pos-preview").value);
+    renderBuilder();
+  });
+  $("neg-preview").addEventListener("change", () => {
+    state.negative = parsePreview($("neg-preview").value);
+    renderBuilder();
+  });
+
+  $("modal-back").addEventListener("click", (ev) => {
+    if (ev.target === $("modal-back")) closeModal();
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && !$("modal-back").classList.contains("hidden")) closeModal();
+  });
+}
+
+function parsePreview(text) {
+  return String(text)
+    .split(/[,，\n]/)
+    .map((raw) => raw.trim())
+    .filter(Boolean)
+    .map((tok) => {
+      const m = tok.match(/^\((.+):([0-9.]+)\)$/);
+      if (m) return { tag: m[1].trim(), weight: Number(m[2]) };
+      return { tag: tok, weight: null };
+    });
+}
+
+async function boot() {
+  bindEvents();
+  window.addEventListener("error", (ev) => reportError(ev.error || ev.message));
+  window.addEventListener("unhandledrejection", (ev) => reportError(ev.reason));
+  try {
+    await loadData();
+    setStatus("ok", "已載入");
+    renderAll();
+    startLiveReload();
+    if (new URLSearchParams(location.search).has("selfcheck")) {
+      await runSelfCheck();
+    }
+  } catch (err) {
+    reportError(err);
+    setStatus("err", "載入失敗：" + (err && err.message ? err.message : err));
+    $("list-col").insertAdjacentHTML(
+      "beforeend",
+      `<p class="muted">無法載入字典。桌面版應連本機 API（見 data\\port.txt）。備用：執行 start.bat。</p>`
+    );
+    if (new URLSearchParams(location.search).has("selfcheck")) {
+      await runSelfCheck();
+    }
+  }
+}
+
+async function startLiveReload() {
+  if (state._reloadTimer) return;
+  state._lastRevision = null;
+  const tick = async () => {
+    if (state.saveState === "dirty" || state.saveState === "saving") return;
+    try {
+      const res = await apiFetch("/api/health");
+      if (!res.ok) return;
+      const health = await res.json();
+      const rev = String(health.revision ?? "") + ":" + String(health.updated ?? "");
+      if (state._lastRevision && rev !== state._lastRevision) {
+        await loadData();
+        renderAll();
+        setStatus("ok", "已同步外部變更");
+      }
+      state._lastRevision = rev;
+    } catch (err) {}
+  };
+  await tick();
+  state._reloadTimer = setInterval(tick, 1000);
+}
+
+async function runSelfCheck() {
+  const report = {
+    ok: false,
+    query: "rope",
+    entries: (state.data && state.data.entries) ? state.data.entries.length : 0,
+    suggestions: 0,
+    tags: [],
+    isDesktopBridge: isDesktopBridge(),
+    href: location.href,
+    loadError: window.__PS_LOAD_ERROR || null,
+  };
+  try {
+    const q = "rope";
+    state.q = q;
+    if ($("search")) $("search").value = q;
+    updateTypeahead();
+    renderList();
+    report.suggestions = (state.typeaheadItems || []).length;
+    report.tags = (state.typeaheadItems || []).map((e) => e.tag);
+    report.typeaheadOpen = !!( $("typeahead") && $("typeahead").classList.contains("open") );
+    report.typeaheadHidden = !!( $("typeahead") && $("typeahead").hidden );
+    report.listCount = filteredEntries().length;
+    report.ok = report.entries > 0 && report.suggestions > 0;
+  } catch (err) {
+    report.error = String(err && err.message ? err.message : err);
+  }
+  try {
+    await apiFetch("/api/self-check-report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify(report),
+    });
+  } catch (err) {
+    report.postError = String(err);
+  }
+}
+
+
+boot();

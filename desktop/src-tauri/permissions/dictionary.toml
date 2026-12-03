@@ -1,0 +1,9 @@
+[[permission]]
+identifier = "allow-dictionary"
+description = "Allow loading, saving, importing and exporting the prompt dictionary"
+commands.allow = [
+  "load_dictionary",
+  "save_dictionary",
+  "export_dictionary_text",
+  "import_dictionary"
+]
