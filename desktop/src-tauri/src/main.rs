@@ -58,7 +58,7 @@ fn main() {
             )
             .title("Prompt Studio")
             .inner_size(1400.0, 900.0)
-            .min_inner_size(960.0, 640.0)
+            .min_inner_size(800.0, 640.0)
             .resizable(true)
             .visible(true);
 

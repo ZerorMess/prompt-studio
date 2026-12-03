@@ -9,53 +9,83 @@
 <body>
   <div class="app">
     <header class="top">
-      <div class="brand">
-        <h1 data-i18n="app.title">提示詞工作室</h1>
-        <small data-i18n="app.subtitle">AI 繪圖／動畫提示詞推薦與組詞工具 · Local prompt builder</small>
-      </div>
-      <div class="search-wrap">
-        <span class="search-ico" aria-hidden="true">⌕</span>
-        <input id="search" type="search" placeholder="搜尋英文 tag 或中文說明…" data-i18n-placeholder="search.placeholder" autocomplete="off" />
-        <div id="typeahead" class="typeahead" hidden></div>
+      <div class="top-left">
+        <div class="brand" data-i18n-title="app.subtitle" title="AI 繪圖／動畫提示詞推薦與組詞工具 · Local prompt builder">
+          <h1 data-i18n="app.title">提示詞工作室</h1>
+        </div>
+        <div class="search-wrap">
+          <span class="search-ico" aria-hidden="true">⌕</span>
+          <input id="search" type="search" placeholder="搜尋 tag 或備註…" data-i18n-placeholder="search.placeholder" autocomplete="off" enterkeyhint="search" />
+          <kbd class="search-kbd" title="Ctrl+K /">Ctrl+K</kbd>
+          <div id="typeahead" class="typeahead" hidden></div>
+        </div>
       </div>
       <div class="top-actions">
-        <select id="lang-select" class="lang-select" aria-label="Language" title="Language"></select>
-        <span id="status" class="status">載入中…</span>
-        <button type="button" class="btn" id="btn-update" hidden>檢查更新</button>
-        <button type="button" class="btn" id="btn-cats" data-i18n="btn.cats">分類管理</button>
-        <button type="button" class="btn" id="btn-chars" data-i18n="btn.chars">角色卡</button>
-        <button type="button" class="btn" id="btn-tpls" data-i18n="btn.tpls">模板</button>
-        <button type="button" class="btn" id="btn-export" data-i18n="btn.export">匯出 JSON</button>
-        <button type="button" class="btn" id="btn-import" data-i18n="btn.import">匯入 JSON</button>
+        <span id="status" class="status" data-i18n="status.loading">載入中…</span>
+        <div class="menu">
+          <button type="button" class="btn" id="btn-manage" data-i18n="menu.manage" aria-haspopup="true" aria-expanded="false" aria-controls="pop-manage">管理</button>
+          <div class="menu-pop" id="pop-manage" hidden role="menu">
+            <button type="button" class="menu-item" role="menuitem" id="btn-cats" data-i18n="btn.cats">分類管理</button>
+            <button type="button" class="menu-item" role="menuitem" id="btn-chars" data-i18n="btn.chars">角色卡</button>
+            <button type="button" class="menu-item" role="menuitem" id="btn-tpls" data-i18n="btn.tpls">模板</button>
+          </div>
+        </div>
+        <div class="menu">
+          <button type="button" class="btn" id="btn-data" data-i18n="menu.data" aria-haspopup="true" aria-expanded="false" aria-controls="pop-data">資料</button>
+          <div class="menu-pop" id="pop-data" hidden role="menu">
+            <button type="button" class="menu-item" role="menuitem" id="btn-import" data-i18n="btn.import">匯入 JSON</button>
+            <button type="button" class="menu-item" role="menuitem" id="btn-export" data-i18n="btn.export">匯出 JSON</button>
+          </div>
+        </div>
+        <button type="button" class="btn" id="btn-update" hidden>v0</button>
+        <div class="menu">
+          <button type="button" class="icon-btn" id="btn-settings" data-i18n-title="menu.settings" data-i18n-aria="menu.settings" aria-haspopup="true" aria-expanded="false" aria-controls="pop-settings" title="設定">
+            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M6.5 1.5h3l.4 1.7a5 5 0 0 1 1.2.7l1.7-.5 1.5 2.6-1.3 1.2a5 5 0 0 1 0 1.6l1.3 1.2-1.5 2.6-1.7-.5a5 5 0 0 1-1.2.7l-.4 1.7h-3l-.4-1.7a5 5 0 0 1-1.2-.7l-1.7.5L1.7 10l1.3-1.2a5 5 0 0 1 0-1.6L1.7 6l1.5-2.6 1.7.5a5 5 0 0 1 1.2-.7L6.5 1.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+          </button>
+          <div class="menu-pop settings-pop" id="pop-settings" hidden>
+            <label class="field"><span data-i18n="lang.label">語言</span>
+              <select id="lang-select" class="lang-select"></select>
+            </label>
+          </div>
+        </div>
         <input id="import-file" type="file" accept="application/json,.json" hidden />
       </div>
     </header>
 
-    <div>
-      <nav id="catbar" class="catbar"></nav>
+    <div class="cats-block">
+      <div class="catbar-wrap" id="catbar-wrap">
+        <nav id="catbar" class="catbar"></nav>
+      </div>
       <div id="subbar" class="subbar"></div>
     </div>
 
     <main class="main">
       <section class="col" id="list-col">
-        <h2><span data-i18n="list.title">條目</span> <span id="list-count" class="muted"></span></h2>
-        <div class="row-actions">
-          <button type="button" class="btn primary" id="btn-add-entry" data-i18n="list.add">新增條目</button>
-          <label class="toggle"><input type="checkbox" id="show-archived" /> <span data-i18n="list.showArchived">顯示已封存</span></label>
-        </div>
-        <div id="entry-list" class="entry-list"></div>
+        <header class="col-head">
+          <h2><span data-i18n="list.title">條目</span> <span id="list-count" class="muted"></span></h2>
+          <div class="row-actions">
+            <button type="button" class="btn primary" id="btn-add-entry" data-i18n="list.add">新增條目</button>
+            <label class="toggle"><input type="checkbox" id="show-archived" /> <span data-i18n="list.showArchived">顯示已封存</span></label>
+          </div>
+        </header>
+        <div id="entry-list" class="entry-list col-body"></div>
       </section>
 
       <section class="col" id="detail-col">
-        <h2 data-i18n="detail.title">說明與搭配</h2>
-        <div id="detail" class="detail">
-          <p class="empty" data-i18n="detail.empty">從左邊選一個標籤，或在上方搜尋。選好後可加入正向或負向組詞區。</p>
+        <header class="col-head">
+          <h2 data-i18n="detail.title">說明與搭配</h2>
+        </header>
+        <div id="detail" class="detail col-body">
+          <p class="empty empty-state" data-i18n="detail.empty">從左邊選一個標籤，或在上方搜尋。選好後可加入正向或負向組詞區。</p>
         </div>
       </section>
 
       <section class="col" id="builder-col">
-        <h2 data-i18n="builder.title">組詞區</h2>
-        <div class="row-actions">
+        <header class="col-head">
+          <h2 data-i18n="builder.title">組詞區</h2>
+        </header>
+        <div class="col-body">
+        <div class="row-actions builder-tools">
           <select id="char-select" title="插入角色卡" data-i18n-title="btn.insertChar"></select>
           <button type="button" class="btn" id="btn-insert-char" data-i18n="btn.insertChar">插入角色卡</button>
           <select id="tpl-select" title="套用模板" data-i18n-title="btn.applyTpl"></select>
@@ -89,6 +119,7 @@
         </div>
         <p class="helper" data-i18n="builder.helper">權重可在標籤旁直接改，複製時會寫成 (tag:1.2)。部分動畫模型請用完整句子寫動作，且不要把負向詞貼進沒有負向欄的模型。</p>
         <p class="helper" data-i18n="builder.dragHint">拖曳標籤可調整順序（也能拖到另一個清單），下方文字框會同步更新，也可以直接編輯文字。</p>
+        </div>
       </section>
     </main>
   </div>
