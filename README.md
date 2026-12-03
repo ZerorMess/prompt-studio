@@ -37,6 +37,12 @@ After launch, the installed app checks for a new version. The version button in 
 - The UI language can be switched from the header: English, 日本語, 繁體中文, 简体中文, 한국어. The first run follows your system/browser language (fallback: 繁體中文); the choice is saved as `language` in `data\settings.json`. Dictionary content (tags, notes, category names) is never translated. UI strings live in `i18n.js`; run `python scripts/check_i18n.py` after editing them.
 - Release process: [docs/RELEASING.md](docs/RELEASING.md). Switching an existing copy to the installable build: [docs/MIGRATE-PRIVATE.md](docs/MIGRATE-PRIVATE.md).
 
+## Using the app
+
+- **Entry rows (left panel).** Each row has icon buttons with tooltips: add to / remove from the positive prompt, add to / remove from the negative prompt, edit, and details. Rows whose tag is already in the positive prompt get a green tint; rows in the negative prompt get a red tint; a row in both shows both. Click a row to open its details in the middle panel (archive/unarchive lives there).
+- **Colors.** Categories, subcategories, and entries can each have a color. Set it in *Categories* (color swatch next to each name) or in the entry editor (*Color*). An entry without its own color uses its subcategory's color, then its category's. Colors show as a dot on the category bar, a stripe on list rows, and a stripe on prompt chips. The color is stored as an optional `"color": "#rrggbb"` field on the item in `dictionary.json`; the sample dictionary has none, and older versions simply ignore the field.
+- **Prompt builder.** The positive and negative prompts are shown both as chips and as editable text boxes, kept in sync both ways. Drag chips to reorder them, or drop one into the other list. `Alt+Left/Right` moves a focused chip, `Up/Down` in a weight box changes it by 0.1, and clicking a chip's label opens its entry. Typing in a text box updates the chips as you type.
+
 ## Where data lives
 
 - Sample dictionary: `data/dictionary.sample.json` (a general still-image / animation starter set with no adult entries; this file is tracked in git).
