@@ -17,5 +17,7 @@ jobs:
           python-version: "3.12"
       - name: Public-repo content guard
         run: python scripts/check_public.py
+      - name: UI translations are complete
+        run: python scripts/check_i18n.py
       - name: Python server compiles
         run: python -m py_compile serve.py

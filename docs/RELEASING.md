@@ -21,6 +21,7 @@ All feature work happens in this repository. Day-to-day use is the **installed**
 cd <this project folder>
 git checkout -b feature/xxx        # develop and test (py -3 serve.py --port 8976, or cd desktop; npm run dev)
 py -3 scripts\check_public.py      # reject adult content or personal data in the public repo
+py -3 scripts\check_i18n.py        # every language has the same UI keys as zh-TW
 git commit -am "..."; git push -u origin feature/xxx   # open a PR and merge to main
 
 git checkout main; git pull
@@ -41,10 +42,10 @@ The install directory (`%LOCALAPPDATA%\Prompt Studio`) holds only the program. T
 Create `data\settings.json` in the data folder:
 
 ```json
-{ "title": "Prompt Studio", "subtitle": "Your subtitle", "auto_update_check": true }
+{ "title": "Prompt Studio", "subtitle": "Your subtitle", "auto_update_check": true, "language": "en" }
 ```
 
-Only `title`, `subtitle`, and `auto_update_check` are read.
+Only `title`, `subtitle`, `auto_update_check`, and `language` (`en`, `ja`, `zh-TW`, `zh-CN`, `ko`) are read. `title` and `subtitle` override the translated defaults. The app writes only the `language` key (when you change it in the header) and keeps the other keys as they are.
 
 ## Actions usage
 

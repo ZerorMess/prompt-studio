@@ -1,6 +1,7 @@
-/* 提示詞工作室 · Prompt Studio
- * 不做內容過濾：使用者可新增任何條目與分類名稱。
- * 顯示時會跳脫 HTML，以免版面被特殊字元弄亂；存檔內容原樣保留。
+/* Prompt Studio
+ * No content filtering: users can add any entry and category names.
+ * Output is HTML-escaped so special characters cannot break the layout; saved content is kept as-is.
+ * UI strings live in i18n.js (window.I18N); call tr() with a translation key instead of hard-coding text.
  */
 "use strict";
 
@@ -22,6 +23,8 @@ const state = {
   panel: null,
   settings: {},
   update: null,
+  updater: null,
+  lang: "zh-TW",
 };
 
 function esc(s) {
@@ -30,6 +33,107 @@ function esc(s) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+/* ---------- i18n ---------- */
+const LANGS = [
+  { code: "en", name: "English", html: "en" },
+  { code: "ja", name: "日本語", html: "ja" },
+  { code: "zh-TW", name: "繁體中文", html: "zh-Hant-TW" },
+  { code: "zh-CN", name: "简体中文", html: "zh-Hans-CN" },
+  { code: "ko", name: "한국어", html: "ko" },
+];
+const DEFAULT_LANG = "zh-TW";
+const LANG_STORAGE_KEY = "prompt_studio_lang";
+
+function normalizeLang(code) {
+  if (!code) return null;
+  const c = String(code).trim().toLowerCase().replace(/_/g, "-");
+  if (!c) return null;
+  if (c === "zh-tw" || c === "zh-hk" || c === "zh-mo" || c.startsWith("zh-hant")) return "zh-TW";
+  if (c === "zh-cn" || c === "zh-sg" || c.startsWith("zh-hans")) return "zh-CN";
+  if (c === "zh") return "zh-CN";
+  if (c === "ja" || c.startsWith("ja-")) return "ja";
+  if (c === "ko" || c.startsWith("ko-")) return "ko";
+  if (c === "en" || c.startsWith("en-")) return "en";
+  return null;
+}
+
+function detectLang() {
+  let stored = null;
+  try { stored = localStorage.getItem(LANG_STORAGE_KEY); } catch (err) {}
+  const fromStore = normalizeLang(stored);
+  if (fromStore) return fromStore;
+  const prefs = (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language]).filter(Boolean);
+  for (const p of prefs) {
+    const n = normalizeLang(p);
+    if (n) return n;
+  }
+  return DEFAULT_LANG;
+}
+
+function tr(key, params) {
+  const all = window.I18N || {};
+  let s = (all[state.lang] || {})[key];
+  if (s === undefined) s = (all[DEFAULT_LANG] || {})[key];
+  if (s === undefined) s = key;
+  if (params) s = s.replace(/\{(\w+)\}/g, (m, k) => (params[k] !== undefined ? String(params[k]) : m));
+  return s;
+}
+
+function applyStaticI18n() {
+  const meta = LANGS.find((l) => l.code === state.lang) || LANGS[2];
+  document.documentElement.lang = meta.html;
+  document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = tr(el.getAttribute("data-i18n")); });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => { el.setAttribute("placeholder", tr(el.getAttribute("data-i18n-placeholder"))); });
+  document.querySelectorAll("[data-i18n-title]").forEach((el) => { el.setAttribute("title", tr(el.getAttribute("data-i18n-title"))); });
+  document.querySelectorAll("[data-i18n-aria]").forEach((el) => { el.setAttribute("aria-label", tr(el.getAttribute("data-i18n-aria"))); });
+  // Branding: settings.json title/subtitle override the translated defaults.
+  const s = state.settings || {};
+  const title = s.title ? String(s.title) : tr("app.title");
+  const subtitle = typeof s.subtitle === "string" ? s.subtitle : tr("app.subtitle");
+  document.title = s.title ? title : title === "Prompt Studio" ? title : title + " · Prompt Studio";
+  const h = document.querySelector(".brand h1");
+  if (h) h.textContent = title;
+  const sm = document.querySelector(".brand small");
+  if (sm) sm.textContent = subtitle;
+  const sel = $("lang-select");
+  if (sel) {
+    if (!sel.options.length) {
+      LANGS.forEach((l) => {
+        const o = document.createElement("option");
+        o.value = l.code;
+        o.textContent = l.name;
+        sel.appendChild(o);
+      });
+    }
+    sel.value = state.lang;
+    sel.title = tr("lang.label");
+    sel.setAttribute("aria-label", tr("lang.label"));
+  }
+}
+
+async function saveLanguageSetting(lang) {
+  try {
+    await apiFetch("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify({ language: lang }),
+    });
+  } catch (err) {}
+}
+
+function setLanguage(code, persist) {
+  const lang = normalizeLang(code) || DEFAULT_LANG;
+  state.lang = lang;
+  try { localStorage.setItem(LANG_STORAGE_KEY, lang); } catch (err) {}
+  applyStaticI18n();
+  renderUpdateBtn();
+  if (state.data) renderAll();
+  if (persist) {
+    saveLanguageSetting(lang);
+    setStatus("ok", tr("status.langChanged"));
+  }
 }
 
 function today() {
@@ -120,7 +224,7 @@ function isDesktopBridge() {
 
 function desktopInvoke(cmd, args) {
   const inv = getDesktopInvoke();
-  if (!inv) return Promise.reject(new Error("Tauri invoke 不可用"));
+  if (!inv) return Promise.reject(new Error(tr("err.tauriUnavailable")));
   return inv(cmd, args || {});
 }
 
@@ -168,15 +272,27 @@ async function loadSettings() {
 
 function applySettings(s) {
   state.settings = s || {};
-  if (state.settings.title) {
-    document.title = String(state.settings.title);
-    const h = document.querySelector(".brand h1");
-    if (h) h.textContent = String(state.settings.title);
+  const fromSettings = normalizeLang(state.settings.language);
+  if (fromSettings && fromSettings !== state.lang) {
+    state.lang = fromSettings;
+    try { localStorage.setItem(LANG_STORAGE_KEY, fromSettings); } catch (err) {}
   }
-  if (typeof state.settings.subtitle === "string") {
-    const sm = document.querySelector(".brand small");
-    if (sm) sm.textContent = state.settings.subtitle;
+  applyStaticI18n();
+}
+
+function renderUpdateBtn() {
+  const btn = $("btn-update");
+  const u = state.updater;
+  if (!btn || !u || btn.hidden) return;
+  if (state.update) {
+    btn.textContent = tr("update.available", { version: state.update.version });
+    btn.title = tr("update.titleInstall");
+    btn.classList.add("primary");
+    return;
   }
+  btn.textContent = u.latest ? tr("update.latest", { version: u.version }) : "v" + u.version;
+  btn.title = tr("update.titleCheck");
+  btn.classList.remove("primary");
 }
 
 async function initUpdater() {
@@ -189,27 +305,25 @@ async function initUpdater() {
     return; // older exe without updater commands
   }
   btn.hidden = false;
-  btn.textContent = "v" + version;
-  btn.title = "點一下檢查更新";
+  state.updater = { version, latest: false };
+  renderUpdateBtn();
   const check = async (silent) => {
     btn.disabled = true;
     try {
       const r = await desktopInvoke("check_update");
       if (r && r.available) {
         state.update = r;
-        btn.textContent = "更新到 v" + r.version;
-        btn.classList.add("primary");
-        btn.title = "有新版本，點一下安裝";
       } else {
         state.update = null;
-        btn.textContent = "v" + version + " 已是最新";
-        btn.classList.remove("primary");
+        state.updater.latest = true;
       }
     } catch (err) {
-      btn.textContent = "v" + version;
-      if (!silent) setStatus("err", "檢查更新失敗：" + (err && err.message ? err.message : err));
+      state.update = null;
+      state.updater.latest = false;
+      if (!silent) setStatus("err", tr("update.checkFailed", { msg: err && err.message ? err.message : err }));
     } finally {
       btn.disabled = false;
+      renderUpdateBtn();
     }
   };
   btn.addEventListener("click", async () => {
@@ -218,14 +332,14 @@ async function initUpdater() {
       return;
     }
     const notes = state.update.notes ? "\n\n" + String(state.update.notes).slice(0, 600) : "";
-    if (!window.confirm("要更新到 v" + state.update.version + " 嗎？\n程式會自動關閉並重新開啟，你的詞庫資料不會被更動。" + notes)) return;
-    setStatus("busy", "下載並安裝更新中…");
+    if (!window.confirm(tr("update.confirm", { version: state.update.version }) + notes)) return;
+    setStatus("busy", tr("update.installing"));
     btn.disabled = true;
     try {
       await desktopInvoke("install_update");
     } catch (err) {
       btn.disabled = false;
-      setStatus("err", "更新失敗：" + (err && err.message ? err.message : err));
+      setStatus("err", tr("update.failed", { msg: err && err.message ? err.message : err }));
     }
   });
   if (!new URLSearchParams(location.search).has("selfcheck") && state.settings.auto_update_check !== false) {
@@ -242,7 +356,7 @@ async function loadData() {
       state.data = normalizeData(await res.json());
       return;
     }
-    lastErr = new Error("載入字典失敗 HTTP " + res.status);
+    lastErr = new Error(tr("err.loadHttp", { status: res.status }));
   } catch (err) {
     lastErr = err;
   }
@@ -250,12 +364,12 @@ async function loadData() {
     state.data = normalizeData(await desktopInvoke("load_dictionary"));
     return;
   }
-  throw lastErr || new Error("無法載入字典");
+  throw lastErr || new Error(tr("err.loadFailed"));
 }
 
 function scheduleSave() {
   state.saveState = "dirty";
-  setStatus("busy", "尚未儲存");
+  setStatus("busy", tr("status.unsaved"));
   clearTimeout(state.saveTimer);
   state.saveTimer = setTimeout(saveNow, 400);
 }
@@ -263,7 +377,7 @@ function scheduleSave() {
 async function saveNow() {
   if (!state.data) return;
   state.saveState = "saving";
-  setStatus("busy", "儲存中…");
+  setStatus("busy", tr("status.saving"));
   try {
     let lastSaveErr = null;
     let out;
@@ -282,19 +396,19 @@ async function saveNow() {
     }
     if (!saved && isDesktopBridge()) {
       out = await desktopInvoke("save_dictionary", { doc: state.data });
-      if (!out || !out.ok) throw new Error((out && out.error) || "儲存失敗");
+      if (!out || !out.ok) throw new Error((out && out.error) || tr("err.save"));
       saved = true;
     }
-    if (!saved) throw new Error(lastSaveErr || "儲存失敗");
+    if (!saved) throw new Error(lastSaveErr || tr("err.save"));
     state.saveState = "saved";
     const t = new Date();
     const hh = String(t.getHours()).padStart(2, "0");
     const mm = String(t.getMinutes()).padStart(2, "0");
-    setStatus("ok", `已儲存 ${hh}:${mm}`);
+    setStatus("ok", tr("status.saved", { time: `${hh}:${mm}` }));
     if (out.updated && state.data.meta) state.data.meta.updated = out.updated;
   } catch (err) {
     state.saveState = "error";
-    setStatus("err", "儲存失敗：" + err.message);
+    setStatus("err", tr("status.saveFailed", { msg: err.message }));
   }
 }
 
@@ -310,7 +424,7 @@ function renderAll() {
 
 function renderCats() {
   const bar = $("catbar");
-  const items = [{ id: "all", name: "全部", assistant_use: true, archived: false }, ...cats()];
+  const items = [{ id: "all", name: tr("common.all"), assistant_use: true, archived: false }, ...cats()];
   bar.innerHTML = items
     .map((c) => {
       const active = state.catId === c.id ? " active" : "";
@@ -318,11 +432,11 @@ function renderCats() {
       const flag =
         c.id === "all"
           ? ""
-          : `<span class="flag">${c.assistant_use ? "助手可用" : "助手跳過"}</span>`;
+          : `<span class="flag">${c.assistant_use ? tr("flag.assistOn") : tr("flag.assistOff")}</span>`;
       return `<button type="button" class="pill${active}${skip}" data-cat="${esc(c.id)}">${esc(c.name)}${flag}</button>`;
     })
     .join("") +
-    `<button type="button" class="pill" id="pill-add-cat">＋ 新增分類</button>`;
+    `<button type="button" class="pill" id="pill-add-cat">＋ ${tr("cat.add")}</button>`;
   bar.querySelectorAll("[data-cat]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.catId = btn.getAttribute("data-cat");
@@ -341,12 +455,12 @@ function renderSubs() {
   }
   const list = subs(state.catId);
   const pills = [
-    `<button type="button" class="chip${state.subId === "all" ? " active" : ""}" data-sub="all">全部</button>`,
+    `<button type="button" class="chip${state.subId === "all" ? " active" : ""}" data-sub="all">${tr("common.all")}</button>`,
     ...list.map(
       (s) =>
         `<button type="button" class="chip${state.subId === s.id ? " active" : ""}" data-sub="${esc(s.id)}">${esc(s.name)}</button>`
     ),
-    `<button type="button" class="chip" id="chip-add-sub">＋ 子分類</button>`,
+    `<button type="button" class="chip" id="chip-add-sub">＋ ${tr("sub.addShort")}</button>`,
   ];
   bar.innerHTML = pills.join("");
   bar.querySelectorAll("[data-sub]").forEach((btn) => {
@@ -371,10 +485,10 @@ function renderList() {
           <div class="tag">${esc(e.tag)}</div>
           <div class="zh">${esc(e.zh || "")}</div>
         </div>
-        <div class="sub">${esc(e.subcategory || e.category || "")}${e.archived ? " · 已封存" : ""}</div>
+        <div class="sub">${esc(e.subcategory || e.category || "")}${e.archived ? (" · " + tr("common.archived")) : ""}</div>
       </button>`;
     })
-    .join("") || `<p class="muted">這個範圍沒有條目。可以新增一筆，或換個分類看看。</p>`;
+    .join("") || `<p class="muted">${tr("list.empty")}</p>`;
   $("entry-list").querySelectorAll("[data-id]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.selectedId = btn.getAttribute("data-id");
@@ -388,30 +502,30 @@ function renderDetail() {
   const box = $("detail");
   const e = entryById(state.selectedId);
   if (!e) {
-    box.innerHTML = `<p class="empty">從左邊選一個標籤，或在上方搜尋。選好後可加入正向或負向組詞區。</p>`;
+    box.innerHTML = `<p class="empty">${tr("detail.empty")}</p>`;
     return;
   }
   const cat = catById(e.category_id);
   const pairs = (e.pairs_with || [])
     .map((t) => `<button type="button" class="pair" data-pair="${esc(t)}">${esc(t)}</button>`)
-    .join("") || `<span class="muted">（無）</span>`;
-  const negOf = (e.negative_of || []).map((t) => `<code>${esc(t)}</code>`).join("、") || "（無）";
-  const weight = e.weight_hint ? `<span class="weight-hint">建議權重 ${esc(e.weight_hint)}</span>` : "";
-  const assist = cat && !cat.assistant_use ? `<p class="muted">這個分類目前標記為「助手跳過」。</p>` : "";
+    .join("") || `<span class="muted">${tr("common.none")}</span>`;
+  const negOf = (e.negative_of || []).map((t) => `<code>${esc(t)}</code>`).join(tr("common.sep")) || tr("common.none");
+  const weight = e.weight_hint ? `<span class="weight-hint">${tr("detail.weightHint")} ${esc(e.weight_hint)}</span>` : "";
+  const assist = cat && !cat.assistant_use ? `<p class="muted">${tr("detail.assistSkipped")}</p>` : "";
   box.innerHTML = `
     <p class="htag">${esc(e.tag)}${weight}</p>
     <p class="hzh">${esc(e.zh || "")}</p>
-    <p class="kv">${esc(e.category || "")} ／ ${esc(e.subcategory || "未分子類")} · ${esc(e.source || "")}${e.archived ? " · 已封存" : ""}</p>
+    <p class="kv">${esc(e.category || "")} ／ ${esc(e.subcategory || tr("detail.noSub"))} · ${esc(e.source || "")}${e.archived ? (" · " + tr("common.archived")) : ""}</p>
     ${assist}
-    <div class="box"><h3>說明</h3><div>${esc(e.notes || "（沒有額外說明）")}</div></div>
-    <div class="box"><h3>搭配／補強</h3><div>${pairs}</div></div>
-    <div class="box"><h3>常見跑掉怎麼修</h3><div>${esc(e.fixes || "（無）")}</div></div>
-    <div class="box"><h3>常作為這些詞的負向</h3><div>${negOf}</div></div>
+    <div class="box"><h3>${tr("field.notes")}</h3><div>${esc(e.notes || tr("detail.noExtra"))}</div></div>
+    <div class="box"><h3>${tr("detail.pairs")}</h3><div>${pairs}</div></div>
+    <div class="box"><h3>${tr("detail.fixes")}</h3><div>${esc(e.fixes || tr("common.none"))}</div></div>
+    <div class="box"><h3>${tr("detail.negOf")}</h3><div>${negOf}</div></div>
     <div class="row-actions">
-      <button type="button" class="btn pos" id="d-add-pos">加入正向</button>
-      <button type="button" class="btn neg" id="d-add-neg">加入負向</button>
-      <button type="button" class="btn" id="d-edit">編輯</button>
-      <button type="button" class="btn danger" id="d-archive">${e.archived ? "取消封存" : "封存"}</button>
+      <button type="button" class="btn pos" id="d-add-pos">${tr("detail.addPos")}</button>
+      <button type="button" class="btn neg" id="d-add-neg">${tr("detail.addNeg")}</button>
+      <button type="button" class="btn" id="d-edit">${tr("common.edit")}</button>
+      <button type="button" class="btn danger" id="d-archive">${e.archived ? tr("common.unarchive") : tr("common.archive")}</button>
     </div>`;
   $("d-add-pos").addEventListener("click", () => addTo("positive", e));
   $("d-add-neg").addEventListener("click", () => addTo("negative", e));
@@ -455,8 +569,8 @@ function renderChipRow(id, list, kind, which) {
     .map(
       (item, i) => `<span class="tagchip ${kind}">
         <span>${esc(item.tag)}</span>
-        <input class="w" data-which="${which}" data-i="${i}" value="${esc(item.weight ?? "")}" title="權重，空白為 1" />
-        <button type="button" data-del="${which}" data-i="${i}" title="移除">×</button>
+        <input class="w" data-which="${which}" data-i="${i}" value="${esc(item.weight ?? "")}" title="${esc(tr("builder.weightTitle"))}" />
+        <button type="button" data-del="${which}" data-i="${i}" title="${esc(tr("common.remove"))}">×</button>
       </span>`
     )
     .join("");
@@ -481,11 +595,11 @@ function renderChipRow(id, list, kind, which) {
 function renderSelects() {
   const chars = (state.data.characters || []).filter((c) => state.showArchived || !c.archived);
   $("char-select").innerHTML =
-    `<option value="">選擇角色卡…</option>` +
+    `<option value="">${tr("builder.selectChar")}</option>` +
     chars.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}（${esc(c.age ?? 19)}）</option>`).join("");
   const tpls = (state.data.templates || []).filter((t) => state.showArchived || !t.archived);
   $("tpl-select").innerHTML =
-    `<option value="">選擇模板…</option>` +
+    `<option value="">${tr("builder.selectTpl")}</option>` +
     tpls.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("");
 }
 
@@ -510,7 +624,7 @@ function updateTypeahead() {
     .slice(0, 40);
   state.typeaheadItems = items;
   if (!items.length) {
-    box.innerHTML = `<div class="muted" style="padding:8px 12px">沒有符合的條目，可直接新增。</div>`;
+    box.innerHTML = `<div class="muted" style="padding:8px 12px">${tr("suggest.empty")}</div>`;
     box.hidden = false;
     box.classList.add("open");
     return;
@@ -582,7 +696,7 @@ function pickTypeahead(i) {
 
 /* ---------- categories / entries mutations ---------- */
 function promptNewCategory() {
-  const name = window.prompt("新的頂層分類名稱：");
+  const name = window.prompt(tr("prompt.newCat"));
   if (name === null) return;
   const trimmed = name.trim();
   if (!trimmed) return;
@@ -606,7 +720,7 @@ function promptNewCategory() {
 
 function promptNewSubcategory(categoryId) {
   if (!categoryId || categoryId === "all") return;
-  const name = window.prompt("新的子分類名稱：");
+  const name = window.prompt(tr("prompt.newSub"));
   if (name === null) return;
   const trimmed = name.trim();
   if (!trimmed) return;
@@ -666,34 +780,34 @@ function openEntryEditor(existing) {
     .map((c) => `<option value="${esc(c.id)}" ${c.id === e.category_id ? "selected" : ""}>${esc(c.name)}</option>`)
     .join("");
   const buildSubOpts = (cid) =>
-    `<option value="">（無）</option>` +
+    `<option value="">${tr("common.none")}</option>` +
     subs(cid, true)
       .map((s) => `<option value="${esc(s.id)}" ${s.id === e.subcategory_id ? "selected" : ""}>${esc(s.name)}</option>`)
       .join("");
   openModal(`
-    <h2>${isNew ? "新增條目" : "編輯條目"}</h2>
+    <h2>${isNew ? tr("entry.new") : tr("entry.edit")}</h2>
     <div class="form-grid">
-      <label class="field"><span>英文 tag 或寫法</span><input id="f-tag" value="${esc(e.tag)}" /></label>
-      <label class="field"><span>中文說明</span><input id="f-zh" value="${esc(e.zh)}" /></label>
-      <label class="field"><span>頂層分類</span>
+      <label class="field"><span>${tr("entry.tag")}</span><input id="f-tag" value="${esc(e.tag)}" /></label>
+      <label class="field"><span>${tr("entry.zh")}</span><input id="f-zh" value="${esc(e.zh)}" /></label>
+      <label class="field"><span>${tr("entry.cat")}</span>
         <select id="f-cat">${catOpts}</select>
       </label>
-      <label class="field"><span>子分類</span>
+      <label class="field"><span>${tr("entry.sub")}</span>
         <select id="f-sub">${buildSubOpts(e.category_id)}</select>
       </label>
-      <label class="field"><span>建議權重（可空白）</span><input id="f-weight" value="${esc(e.weight_hint ?? "")}" /></label>
-      <label class="field"><span>來源</span><input value="${esc(isNew ? "user" : e.source || "")}" disabled /></label>
-      <label class="field full"><span>說明</span><textarea id="f-notes">${esc(e.notes)}</textarea></label>
-      <label class="field full"><span>搭配／補強（逗號分隔）</span><input id="f-pairs" value="${esc((e.pairs_with || []).join(", "))}" /></label>
-      <label class="field full"><span>常見跑掉怎麼修</span><textarea id="f-fixes">${esc(e.fixes)}</textarea></label>
-      <label class="field full"><span>常作為這些詞的負向（逗號分隔）</span><input id="f-negof" value="${esc((e.negative_of || []).join(", "))}" /></label>
+      <label class="field"><span>${tr("entry.weight")}</span><input id="f-weight" value="${esc(e.weight_hint ?? "")}" /></label>
+      <label class="field"><span>${tr("entry.source")}</span><input value="${esc(isNew ? "user" : e.source || "")}" disabled /></label>
+      <label class="field full"><span>${tr("field.notes")}</span><textarea id="f-notes">${esc(e.notes)}</textarea></label>
+      <label class="field full"><span>${tr("entry.pairs")}</span><input id="f-pairs" value="${esc((e.pairs_with || []).join(", "))}" /></label>
+      <label class="field full"><span>${tr("detail.fixes")}</span><textarea id="f-fixes">${esc(e.fixes)}</textarea></label>
+      <label class="field full"><span>${tr("entry.negOf")}</span><input id="f-negof" value="${esc((e.negative_of || []).join(", "))}" /></label>
     </div>
-    <p class="helper">分類下拉最下方可選「新增分類／子分類」。內容不會被過濾，你要寫什麼都可以。</p>
+    <p class="helper">${tr("entry.helper")}</p>
     <div class="modal-actions">
-      <button type="button" class="btn" id="f-new-cat">新增分類</button>
-      <button type="button" class="btn" id="f-new-sub">新增子分類</button>
-      <button type="button" class="btn ghost" id="f-cancel">取消</button>
-      <button type="button" class="btn primary" id="f-save">儲存</button>
+      <button type="button" class="btn" id="f-new-cat">${tr("cat.add")}</button>
+      <button type="button" class="btn" id="f-new-sub">${tr("entry.addSub")}</button>
+      <button type="button" class="btn ghost" id="f-cancel">${tr("common.cancel")}</button>
+      <button type="button" class="btn primary" id="f-save">${tr("common.save")}</button>
     </div>
   `);
   const refreshSubs = () => {
@@ -717,7 +831,7 @@ function openEntryEditor(existing) {
   $("f-save").addEventListener("click", () => {
     const tag = $("f-tag").value; // no trim-required filter beyond empty check
     if (!String(tag).trim()) {
-      window.alert("請至少填英文 tag 或寫法。");
+      window.alert(tr("alert.needTag"));
       return;
     }
     const weightRaw = $("f-weight").value.trim();
@@ -757,35 +871,35 @@ function openCategoryManager() {
         .map(
           (s) => `<div class="muted" style="margin:4px 0 0 8px">
             <code>${esc(s.name)}</code>
-            ${s.archived ? "（已封存）" : ""}
-            <button type="button" class="btn ghost" data-ren-sub="${esc(s.id)}">改名</button>
-            <button type="button" class="btn ghost" data-arc-sub="${esc(s.id)}">${s.archived ? "取消封存" : "封存"}</button>
+            ${s.archived ? tr("common.archivedParen") : ""}
+            <button type="button" class="btn ghost" data-ren-sub="${esc(s.id)}">${tr("common.rename")}</button>
+            <button type="button" class="btn ghost" data-arc-sub="${esc(s.id)}">${s.archived ? tr("common.unarchive") : tr("common.archive")}</button>
           </div>`
         )
         .join("");
       return `<div class="cat-row ${c.archived ? "archived" : ""}">
         <header>
           <strong>${esc(c.name)}</strong>
-          <span class="muted">${esc(c.source || "")}${c.archived ? " · 已封存" : ""}</span>
+          <span class="muted">${esc(c.source || "")}${c.archived ? (" · " + tr("common.archived")) : ""}</span>
           <label class="check">
             <input type="checkbox" data-assist="${esc(c.id)}" ${c.assistant_use ? "checked" : ""} />
-            助手可使用
+            ${tr("catmgr.assistUse")}
           </label>
-          <button type="button" class="btn" data-ren-cat="${esc(c.id)}">改名</button>
-          <button type="button" class="btn" data-add-sub="${esc(c.id)}">＋ 子分類</button>
-          <button type="button" class="btn danger" data-arc-cat="${esc(c.id)}">${c.archived ? "取消封存" : "封存"}</button>
+          <button type="button" class="btn" data-ren-cat="${esc(c.id)}">${tr("common.rename")}</button>
+          <button type="button" class="btn" data-add-sub="${esc(c.id)}">＋ ${tr("sub.addShort")}</button>
+          <button type="button" class="btn danger" data-arc-cat="${esc(c.id)}">${c.archived ? tr("common.unarchive") : tr("common.archive")}</button>
         </header>
-        ${subList || `<p class="muted">還沒有子分類。</p>`}
+        ${subList || `<p class="muted">${tr("catmgr.noSubs")}</p>`}
       </div>`;
     })
     .join("");
   openModal(`
-    <h2>分類管理</h2>
-    <p class="helper">「助手可使用」關閉時，助手整理或套用提示詞會跳過這個分類。你自己新建的分類預設為關閉，可隨時打開。封存是軟刪除，不會真正刪掉。</p>
-    ${rows || `<p class="muted">還沒有分類。</p>`}
+    <h2>${tr("btn.cats")}</h2>
+    <p class="helper">${tr("catmgr.helper")}</p>
+    ${rows || `<p class="muted">${tr("catmgr.none")}</p>`}
     <div class="modal-actions">
-      <button type="button" class="btn primary" id="cm-add">新增頂層分類</button>
-      <button type="button" class="btn" id="cm-close">關閉</button>
+      <button type="button" class="btn primary" id="cm-add">${tr("catmgr.addTop")}</button>
+      <button type="button" class="btn" id="cm-close">${tr("common.close")}</button>
     </div>
   `);
   $("modal").querySelectorAll("[data-assist]").forEach((inp) => {
@@ -802,7 +916,7 @@ function openCategoryManager() {
     btn.addEventListener("click", () => {
       const c = catById(btn.getAttribute("data-ren-cat"));
       if (!c) return;
-      const name = window.prompt("分類新名稱：", c.name);
+      const name = window.prompt(tr("prompt.renameCat"), c.name);
       if (name === null) return;
       c.name = name;
       c.updated = today();
@@ -830,7 +944,7 @@ function openCategoryManager() {
     btn.addEventListener("click", () => {
       const s = (state.data.subcategories || []).find((x) => x.id === btn.getAttribute("data-ren-sub"));
       if (!s) return;
-      const name = window.prompt("子分類新名稱：", s.name);
+      const name = window.prompt(tr("prompt.renameSub"), s.name);
       if (name === null) return;
       s.name = name;
       s.updated = today();
@@ -862,23 +976,23 @@ function openTemplateManager() {
       return `<div class="tpl-row">
         <header>
           <strong>${esc(t.name)}</strong>
-          <span class="muted">${esc(t.source || "")}${t.archived ? " · 已封存" : ""}</span>
-          <button type="button" class="btn" data-apply="${esc(t.id)}">套用</button>
-          <button type="button" class="btn" data-edit="${esc(t.id)}">編輯</button>
-          <button type="button" class="btn danger" data-arc="${esc(t.id)}">${t.archived ? "取消封存" : "封存"}</button>
+          <span class="muted">${esc(t.source || "")}${t.archived ? (" · " + tr("common.archived")) : ""}</span>
+          <button type="button" class="btn" data-apply="${esc(t.id)}">${tr("common.apply")}</button>
+          <button type="button" class="btn" data-edit="${esc(t.id)}">${tr("common.edit")}</button>
+          <button type="button" class="btn danger" data-arc="${esc(t.id)}">${t.archived ? tr("common.unarchive") : tr("common.archive")}</button>
         </header>
         <p class="muted">${esc(t.notes || "")}</p>
-        <p class="muted">正向 ${ (t.positive || []).length } · 負向 ${ (t.negative || []).length }</p>
+        <p class="muted">${tr("tpl.counts", { pos: (t.positive || []).length, neg: (t.negative || []).length })}</p>
       </div>`;
     })
     .join("");
   openModal(`
-    <h2>模板</h2>
-    <p class="helper">模板是一組命名好的正負向標籤。套用時會附加到組詞區（不覆蓋已有內容，除非你先清空）。</p>
-    ${rows || `<p class="muted">還沒有模板。</p>`}
+    <h2>${tr("btn.tpls")}</h2>
+    <p class="helper">${tr("tpl.helper")}</p>
+    ${rows || `<p class="muted">${tr("tpl.none")}</p>`}
     <div class="modal-actions">
-      <button type="button" class="btn primary" id="tm-new">從目前組詞存成模板</button>
-      <button type="button" class="btn" id="tm-close">關閉</button>
+      <button type="button" class="btn primary" id="tm-new">${tr("tpl.fromBuilder")}</button>
+      <button type="button" class="btn" id="tm-close">${tr("common.close")}</button>
     </div>
   `);
   $("modal").querySelectorAll("[data-apply]").forEach((btn) => {
@@ -904,16 +1018,16 @@ function openTemplateManager() {
 
 function editTemplate(t) {
   openModal(`
-    <h2>編輯模板</h2>
+    <h2>${tr("tpl.edit")}</h2>
     <div class="form-grid">
-      <label class="field full"><span>名稱</span><input id="t-name" value="${esc(t.name)}" /></label>
-      <label class="field full"><span>說明</span><textarea id="t-notes">${esc(t.notes || "")}</textarea></label>
-      <label class="field full"><span>正向（逗號分隔）</span><textarea id="t-pos">${esc((t.positive || []).join(", "))}</textarea></label>
-      <label class="field full"><span>負向（逗號分隔）</span><textarea id="t-neg">${esc((t.negative || []).join(", "))}</textarea></label>
+      <label class="field full"><span>${tr("field.name")}</span><input id="t-name" value="${esc(t.name)}" /></label>
+      <label class="field full"><span>${tr("field.notes")}</span><textarea id="t-notes">${esc(t.notes || "")}</textarea></label>
+      <label class="field full"><span>${tr("tpl.pos")}</span><textarea id="t-pos">${esc((t.positive || []).join(", "))}</textarea></label>
+      <label class="field full"><span>${tr("tpl.neg")}</span><textarea id="t-neg">${esc((t.negative || []).join(", "))}</textarea></label>
     </div>
     <div class="modal-actions">
-      <button type="button" class="btn ghost" id="t-cancel">取消</button>
-      <button type="button" class="btn primary" id="t-save">儲存</button>
+      <button type="button" class="btn ghost" id="t-cancel">${tr("common.cancel")}</button>
+      <button type="button" class="btn primary" id="t-save">${tr("common.save")}</button>
     </div>
   `);
   $("t-cancel").addEventListener("click", () => openTemplateManager());
@@ -935,7 +1049,7 @@ function editTemplate(t) {
 }
 
 function saveCurrentAsTemplate() {
-  const name = window.prompt("模板名稱：");
+  const name = window.prompt(tr("prompt.tplName"));
   if (name === null) return;
   const trimmed = name.trim();
   if (!trimmed) return;
@@ -951,7 +1065,7 @@ function saveCurrentAsTemplate() {
   });
   scheduleSave();
   renderSelects();
-  window.alert("已存成模板。");
+  window.alert(tr("alert.tplSaved"));
 }
 
 function applyTemplate(id) {
@@ -974,24 +1088,24 @@ function openCharacterManager() {
       return `<div class="char-row">
         <header>
           <strong>${esc(c.name)}</strong>
-          <span class="muted">年齡 ${esc(c.age ?? 19)} · ${esc(c.source || "")}${c.archived ? " · 已封存" : ""}</span>
-          <button type="button" class="btn" data-ins="${esc(c.id)}">插入組詞區</button>
-          <button type="button" class="btn" data-edit="${esc(c.id)}">編輯</button>
-          <button type="button" class="btn danger" data-arc="${esc(c.id)}">${c.archived ? "取消封存" : "封存"}</button>
+          <span class="muted">${tr("char.age")} ${esc(c.age ?? 19)} · ${esc(c.source || "")}${c.archived ? (" · " + tr("common.archived")) : ""}</span>
+          <button type="button" class="btn" data-ins="${esc(c.id)}">${tr("char.insert")}</button>
+          <button type="button" class="btn" data-edit="${esc(c.id)}">${tr("common.edit")}</button>
+          <button type="button" class="btn danger" data-arc="${esc(c.id)}">${c.archived ? tr("common.unarchive") : tr("common.archive")}</button>
         </header>
-        <p class="muted">LoRA：${esc(c.lora_trigger || "（無）")}</p>
-        <p class="muted">固定特徵：${esc((c.traits || []).join(", ") || "（無）")}</p>
+        <p class="muted">${tr("char.loraLabel")}${esc(c.lora_trigger || tr("common.none"))}</p>
+        <p class="muted">${tr("char.traitsLabel")}${esc((c.traits || []).join(", ") || tr("common.none"))}</p>
         <p class="muted">${esc(c.notes || "")}</p>
       </div>`;
     })
     .join("");
   openModal(`
-    <h2>角色卡</h2>
-    <p class="helper">角色卡會把 LoRA 觸發詞、年齡與固定特徵插到正向最前面。年齡預設 19。</p>
-    ${rows || `<p class="muted">還沒有角色卡。</p>`}
+    <h2>${tr("btn.chars")}</h2>
+    <p class="helper">${tr("char.helper")}</p>
+    ${rows || `<p class="muted">${tr("char.none")}</p>`}
     <div class="modal-actions">
-      <button type="button" class="btn primary" id="ch-new">新增角色卡</button>
-      <button type="button" class="btn" id="ch-close">關閉</button>
+      <button type="button" class="btn primary" id="ch-new">${tr("char.new")}</button>
+      <button type="button" class="btn" id="ch-close">${tr("common.close")}</button>
     </div>
   `);
   $("modal").querySelectorAll("[data-ins]").forEach((btn) => {
@@ -1031,17 +1145,17 @@ function openCharacterManager() {
 
 function editCharacter(c) {
   openModal(`
-    <h2>${c._new ? "新增角色卡" : "編輯角色卡"}</h2>
+    <h2>${c._new ? tr("char.new") : tr("char.edit")}</h2>
     <div class="form-grid">
-      <label class="field"><span>名稱</span><input id="c-name" value="${esc(c.name)}" /></label>
-      <label class="field"><span>年齡</span><input id="c-age" type="number" value="${esc(c.age ?? 19)}" /></label>
-      <label class="field full"><span>LoRA 觸發詞</span><input id="c-lora" value="${esc(c.lora_trigger || "")}" /></label>
-      <label class="field full"><span>固定特徵（逗號分隔）</span><textarea id="c-traits">${esc((c.traits || []).join(", "))}</textarea></label>
-      <label class="field full"><span>備註</span><textarea id="c-notes">${esc(c.notes || "")}</textarea></label>
+      <label class="field"><span>${tr("field.name")}</span><input id="c-name" value="${esc(c.name)}" /></label>
+      <label class="field"><span>${tr("char.age")}</span><input id="c-age" type="number" value="${esc(c.age ?? 19)}" /></label>
+      <label class="field full"><span>${tr("char.lora")}</span><input id="c-lora" value="${esc(c.lora_trigger || "")}" /></label>
+      <label class="field full"><span>${tr("char.traits")}</span><textarea id="c-traits">${esc((c.traits || []).join(", "))}</textarea></label>
+      <label class="field full"><span>${tr("field.remarks")}</span><textarea id="c-notes">${esc(c.notes || "")}</textarea></label>
     </div>
     <div class="modal-actions">
-      <button type="button" class="btn ghost" id="c-cancel">取消</button>
-      <button type="button" class="btn primary" id="c-save">儲存</button>
+      <button type="button" class="btn ghost" id="c-cancel">${tr("common.cancel")}</button>
+      <button type="button" class="btn primary" id="c-save">${tr("common.save")}</button>
     </div>
   `);
   $("c-cancel").addEventListener("click", openCharacterManager);
@@ -1104,9 +1218,9 @@ function closeModal() {
 async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text || "");
-    setStatus("ok", "已複製");
+    setStatus("ok", tr("status.copied"));
   } catch {
-    window.prompt("請手動複製：", text || "");
+    window.prompt(tr("copy.manual"), text || "");
   }
 }
 
@@ -1116,15 +1230,15 @@ async function importJsonFile(file) {
   try {
     incoming = JSON.parse(text);
   } catch (err) {
-    window.alert("這不是有效的 JSON：" + err.message);
+    window.alert(tr("import.invalidJson", { msg: err.message }));
     return;
   }
-  if (!window.confirm("匯入會覆蓋目前的工作資料（舊檔會先備份到 data\\_old）。確定嗎？")) return;
+  if (!window.confirm(tr("import.confirm"))) return;
   try {
     let out;
     if (isDesktopBridge()) {
       out = await desktopInvoke("import_dictionary", { doc: incoming });
-      if (!out || !out.ok) throw new Error((out && out.error) || "匯入失敗");
+      if (!out || !out.ok) throw new Error((out && out.error) || tr("import.failed"));
     } else {
       const res = await apiFetch("/api/import", {
         method: "POST",
@@ -1132,14 +1246,14 @@ async function importJsonFile(file) {
         body: JSON.stringify(incoming),
       });
       out = await res.json();
-      if (!res.ok || !out.ok) throw new Error(out.error || "匯入失敗");
+      if (!res.ok || !out.ok) throw new Error(out.error || tr("import.failed"));
     }
     await loadData();
     state.selectedId = null;
     renderAll();
-    setStatus("ok", "已匯入（舊檔已備份）");
+    setStatus("ok", tr("import.done"));
   } catch (err) {
-    window.alert("匯入失敗：" + err.message);
+    window.alert(tr("import.failedMsg", { msg: err.message }));
   }
 }
 
@@ -1208,9 +1322,9 @@ search.addEventListener("blur", () => {
         a.download = "dictionary_export.json";
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-        setStatus("ok", "已匯出");
+        setStatus("ok", tr("export.done"));
       } catch (err) {
-        window.alert("匯出失敗：" + err);
+        window.alert(tr("export.failed", { msg: err }));
       }
       return;
     }
@@ -1235,7 +1349,7 @@ search.addEventListener("blur", () => {
   $("btn-copy-both").addEventListener("click", () => {
     const pos = formatPrompt(state.positive);
     const neg = formatPrompt(state.negative);
-    copyText(`正向：\n${pos}\n\n負向：\n${neg}`);
+    copyText(`${tr("copy.posLabel")}\n${pos}\n\n${tr("copy.negLabel")}\n${neg}`);
   });
   $("btn-clear-pos").addEventListener("click", () => {
     state.positive = [];
@@ -1277,13 +1391,18 @@ function parsePreview(text) {
 }
 
 async function boot() {
+  state.lang = detectLang();
+  applyStaticI18n();
+  setStatus("", tr("status.loading"));
   bindEvents();
+  const langSel = $("lang-select");
+  if (langSel) langSel.addEventListener("change", () => setLanguage(langSel.value, true));
   window.addEventListener("error", (ev) => reportError(ev.error || ev.message));
   window.addEventListener("unhandledrejection", (ev) => reportError(ev.reason));
   try {
     await loadData();
     applySettings(await loadSettings());
-    setStatus("ok", "已載入");
+    setStatus("ok", tr("status.loaded"));
     renderAll();
     startLiveReload();
     initUpdater();
@@ -1292,10 +1411,10 @@ async function boot() {
     }
   } catch (err) {
     reportError(err);
-    setStatus("err", "載入失敗：" + (err && err.message ? err.message : err));
+    setStatus("err", tr("status.loadFailed", { msg: err && err.message ? err.message : err }));
     $("list-col").insertAdjacentHTML(
       "beforeend",
-      `<p class="muted">無法載入字典。桌面版應連本機 API（見 data\\port.txt）。備用：執行 start.bat。</p>`
+      `<p class="muted">${esc(tr("err.loadHint"))}</p>`
     );
     if (new URLSearchParams(location.search).has("selfcheck")) {
       await runSelfCheck();
@@ -1316,7 +1435,7 @@ async function startLiveReload() {
       if (state._lastRevision && rev !== state._lastRevision) {
         await loadData();
         renderAll();
-        setStatus("ok", "已同步外部變更");
+        setStatus("ok", tr("status.synced"));
       }
       state._lastRevision = rev;
     } catch (err) {}

@@ -13,6 +13,7 @@ use crate::dictionary::{self, studio_root};
 // UI is embedded in the exe so updates replace it; user data never lives next to the code.
 const INDEX_HTML: &[u8] = include_bytes!("../../../index.html");
 const APP_JS: &[u8] = include_bytes!("../../../app.js");
+const I18N_JS: &[u8] = include_bytes!("../../../i18n.js");
 const STYLES_CSS: &[u8] = include_bytes!("../../../styles.css");
 const ICON_PNG: &[u8] = include_bytes!("../icons/icon.png");
 
@@ -190,8 +191,19 @@ fn handle_client(mut stream: TcpStream) -> Result<(), String> {
             }
         }
         ("GET", "/api/settings") => send_json(&mut stream, 200, &dictionary::load_settings()),
+        ("POST", "/api/settings") => match parse_json_body(&body) {
+            Ok(patch) => match patch.get("language").and_then(|v| v.as_str()) {
+                Some(lang) => match dictionary::save_language(lang) {
+                    Ok(settings) => send_json(&mut stream, 200, &json!({"ok": true, "settings": settings})),
+                    Err(err) => send_json(&mut stream, 400, &json!({"ok": false, "error": err})),
+                },
+                None => send_json(&mut stream, 400, &json!({"ok": false, "error": "only \"language\" can be saved"})),
+            },
+            Err(err) => send_json(&mut stream, 400, &json!({"ok": false, "error": err})),
+        },
         ("GET", "/") | ("GET", "/index.html") => serve_static(&mut stream, "index.html", INDEX_HTML),
         ("GET", "/app.js") => serve_static(&mut stream, "app.js", APP_JS),
+        ("GET", "/i18n.js") => serve_static(&mut stream, "i18n.js", I18N_JS),
         ("GET", "/styles.css") => serve_static(&mut stream, "styles.css", STYLES_CSS),
         ("GET", "/desktop/src-tauri/icons/icon.png") => {
             send_bytes(&mut stream, 200, "image/png", ICON_PNG.to_vec(), None)

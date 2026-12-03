@@ -34,6 +34,7 @@ After launch, the installed app checks for a new version. The version button in 
 
 - Your dictionary lives outside the install directory (default: `%APPDATA%\PromptStudio\data\`). To keep using an existing folder, run `scripts\set-data-root.ps1 -Path "your folder"`. Updates never touch that data.
 - Optional branding goes in `data\settings.json` (`title`, `subtitle`, `auto_update_check`). You do not need to change the program.
+- The UI language can be switched from the header: English, 日本語, 繁體中文, 简体中文, 한국어. The first run follows your system/browser language (fallback: 繁體中文); the choice is saved as `language` in `data\settings.json`. Dictionary content (tags, notes, category names) is never translated. UI strings live in `i18n.js`; run `python scripts/check_i18n.py` after editing them.
 - Release process: [docs/RELEASING.md](docs/RELEASING.md). Switching an existing copy to the installable build: [docs/MIGRATE-PRIVATE.md](docs/MIGRATE-PRIVATE.md).
 
 ## Where data lives
