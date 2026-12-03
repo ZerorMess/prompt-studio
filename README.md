@@ -28,6 +28,15 @@ npm run build
 
 開發模式：`npm run dev`。請用專案內的 `npx tauri`，不必做全域安裝。捷徑的工作目錄必須是這個資料夾，資料才會讀寫 `data\`。
 
+## 安裝版與自動更新（Windows）
+
+到 [Releases](https://github.com/ZerorMess/prompt-studio/releases) 下載 `Prompt Studio_x.y.z_x64-setup.exe`（只裝給目前使用者）。
+安裝版啟動後會檢查新版，右上角版本按鈕會變成「更新到 vX.Y.Z」，按下去才會下載（有簽章驗證）並重新開啟。
+
+- 詞庫在程式之外：預設 `%APPDATA%\PromptStudio\data\`；要沿用其他資料夾，執行 `scripts\set-data-root.ps1 -Path "資料夾"`。更新不會動到資料。
+- 個人副標等外觀放在 `data\settings.json`（`title`、`subtitle`、`auto_update_check`），不必改程式。
+- 發版與維護流程見 [docs/RELEASING.md](docs/RELEASING.md)；把既有程式換成安裝版見 [docs/MIGRATE-PRIVATE.md](docs/MIGRATE-PRIVATE.md)。
+
 ## 資料放在哪
 
 - 範例詞庫：`data/dictionary.sample.json`（一般繪圖／動畫用的起始條目，不含成人內容，會進版本庫）

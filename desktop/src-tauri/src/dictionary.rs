@@ -33,12 +33,54 @@ fn prefixes(key: &str) -> &'static str {
     }
 }
 
+/// Built-in fallback so an installed copy works before any user data exists.
+const EMBEDDED_SAMPLE: &str = include_str!("../../../data/dictionary.sample.json");
+
+fn appdata_dir() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("PromptStudio"))
+}
+
+/// `%APPDATA%\PromptStudio\config.json` -> {"data_root": "D:\\path\\to\\folder-with-data"}
+fn config_data_root() -> Result<Option<PathBuf>, String> {
+    let Some(dir) = appdata_dir() else { return Ok(None) };
+    let cfg = dir.join("config.json");
+    let Ok(text) = fs::read_to_string(&cfg) else { return Ok(None) };
+    let v: Value = match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
+        Ok(v) => v,
+        Err(e) => return Err(format!("config.json 格式錯誤（{}）：{e}", cfg.display())),
+    };
+    let Some(p) = v.get("data_root").and_then(|x| x.as_str()) else { return Ok(None) };
+    let p = p.trim();
+    if p.is_empty() {
+        return Ok(None);
+    }
+    let path = PathBuf::from(p);
+    if !path.is_dir() {
+        return Err(format!(
+            "config.json 指定的資料夾不存在：{}（為避免悄悄建立一份空資料，已停止。請修正或刪除 config.json）",
+            path.display()
+        ));
+    }
+    Ok(Some(path))
+}
+
+fn dir_has_dictionary(dir: &Path) -> bool {
+    let data = dir.join("data");
+    data.join("dictionary.json").is_file() || data.join("dictionary.sample.json").is_file()
+}
+
+/// Where `data\` lives. Order: env PROMPT_STUDIO_ROOT, %APPDATA%\PromptStudio\config.json,
+/// a folder above the working directory / exe that already has data\, finally
+/// %APPDATA%\PromptStudio (created on first use). The folder is NEVER inside the install dir,
+/// so updates cannot touch user data.
 pub fn studio_root() -> Result<PathBuf, String> {
     if let Ok(p) = std::env::var("PROMPT_STUDIO_ROOT") {
-        let p = PathBuf::from(p);
-        if dir_has_dictionary(&p) {
-            return Ok(p);
+        if !p.trim().is_empty() {
+            return Ok(PathBuf::from(p));
         }
+    }
+    if let Some(p) = config_data_root()? {
+        return Ok(p);
     }
 
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -48,15 +90,12 @@ pub fn studio_root() -> Result<PathBuf, String> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.to_path_buf());
-            // dest\PromptStudio.exe
-            // desktop\src-tauri\target\release\prompt-studio.exe -> walk up
         }
     }
     // cargo dev: CARGO_MANIFEST_DIR = .../desktop/src-tauri
     if let Ok(manifest) = std::env::var("CARGO_MANIFEST_DIR") {
         candidates.push(PathBuf::from(manifest));
     }
-
     for start in candidates {
         let mut cur = Some(start.as_path());
         while let Some(dir) = cur {
@@ -67,29 +106,36 @@ pub fn studio_root() -> Result<PathBuf, String> {
         }
     }
 
-    Err("找不到 data\\dictionary.json 或 data\\dictionary.sample.json。請把捷徑的工作目錄設成提示詞工作室資料夾（資料夾內需有 data）。".into())
-}
-
-fn dir_has_dictionary(dir: &Path) -> bool {
-    let data = dir.join("data");
-    data.join("dictionary.json").is_file() || data.join("dictionary.sample.json").is_file()
+    match appdata_dir() {
+        Some(dir) => {
+            fs::create_dir_all(dir.join("data")).map_err(|e| format!("無法建立資料夾 {}: {e}", dir.display()))?;
+            Ok(dir)
+        }
+        None => Err("找不到資料夾：請設定環境變數 PROMPT_STUDIO_ROOT 或 %APPDATA%\\PromptStudio\\config.json 的 data_root。".into()),
+    }
 }
 
 pub fn data_file() -> Result<PathBuf, String> {
     Ok(studio_root()?.join("data").join("dictionary.json"))
 }
 
-pub fn readable_dictionary_file() -> Result<PathBuf, String> {
-    let root = studio_root()?;
-    let primary = root.join("data").join("dictionary.json");
-    if primary.is_file() {
-        return Ok(primary);
+/// Optional per-install branding/behaviour: `<root>\data\settings.json`.
+/// Only whitelisted keys are exposed: title, subtitle, auto_update_check.
+pub fn load_settings() -> Value {
+    let mut out = Map::new();
+    if let Ok(root) = studio_root() {
+        let path = root.join("data").join("settings.json");
+        if let Ok(text) = fs::read_to_string(path) {
+            if let Ok(Value::Object(m)) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) {
+                for k in ["title", "subtitle", "auto_update_check"] {
+                    if let Some(v) = m.get(k) {
+                        out.insert(k.to_string(), v.clone());
+                    }
+                }
+            }
+        }
     }
-    let sample = root.join("data").join("dictionary.sample.json");
-    if sample.is_file() {
-        return Ok(sample);
-    }
-    Err("找不到 data\\dictionary.json 或 data\\dictionary.sample.json。請把捷徑的工作目錄設成提示詞工作室資料夾（資料夾內需有 data）。".into())
+    Value::Object(out)
 }
 
 fn old_dir() -> Result<PathBuf, String> {
@@ -102,9 +148,18 @@ pub fn load() -> Result<Value, String> {
 }
 
 fn load_unlocked() -> Result<Value, String> {
-    let path = readable_dictionary_file()?;
-    let text = fs::read_to_string(&path).map_err(|e| format!("讀取失敗 {}: {e}", path.display()))?;
-    serde_json::from_str(&text).map_err(|e| format!("JSON 解析失敗: {e}"))
+    let path = data_file()?;
+    let text = if path.is_file() {
+        fs::read_to_string(&path).map_err(|e| format!("讀取失敗 {}: {e}", path.display()))?
+    } else {
+        let sample = studio_root()?.join("data").join("dictionary.sample.json");
+        if sample.is_file() {
+            fs::read_to_string(&sample).map_err(|e| format!("讀取失敗 {}: {e}", sample.display()))?
+        } else {
+            EMBEDDED_SAMPLE.to_string()
+        }
+    };
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("JSON 解析失敗: {e}"))
 }
 
 fn now_iso() -> String {

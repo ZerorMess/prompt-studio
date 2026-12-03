@@ -1,0 +1,41 @@
+name: release
+# Push a tag like v1.2.0 -> builds the Windows installer + signed updater feed (latest.json)
+# and attaches them to a GitHub Release. The app's updater reads releases/latest/download/latest.json.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Content guard
+        run: python scripts/check_public.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - name: Install JS deps
+        working-directory: desktop
+        run: npm ci
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: desktop
+          tagName: ${{ github.ref_name }}
+          releaseName: "Prompt Studio ${{ github.ref_name }}"
+          releaseBody: "安裝檔與自動更新資料。已安裝的版本會在啟動後自動提示更新。"
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true

@@ -1,0 +1,8 @@
+[[permission]]
+identifier = "allow-updater"
+description = "Allow the UI to read the app version, check for signed updates, and install one on user click"
+commands.allow = [
+  "app_version",
+  "check_update",
+  "install_update"
+]

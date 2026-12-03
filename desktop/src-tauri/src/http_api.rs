@@ -10,6 +10,12 @@ use serde_json::{json, Value};
 
 use crate::dictionary::{self, studio_root};
 
+// UI is embedded in the exe so updates replace it; user data never lives next to the code.
+const INDEX_HTML: &[u8] = include_bytes!("../../../index.html");
+const APP_JS: &[u8] = include_bytes!("../../../app.js");
+const STYLES_CSS: &[u8] = include_bytes!("../../../styles.css");
+const ICON_PNG: &[u8] = include_bytes!("../icons/icon.png");
+
 pub static REVISION: AtomicU64 = AtomicU64::new(1);
 static SELF_CHECK: Mutex<Option<Value>> = Mutex::new(None);
 
@@ -183,16 +189,12 @@ fn handle_client(mut stream: TcpStream) -> Result<(), String> {
                 Err(err) => send_json(&mut stream, 400, &json!({"ok": false, "error": err})),
             }
         }
-        ("GET", "/") | ("GET", "/index.html") => serve_static(&mut stream, "index.html"),
-        ("GET", "/app.js") => serve_static(&mut stream, "app.js"),
-        ("GET", "/styles.css") => serve_static(&mut stream, "styles.css"),
-        ("GET", path) if path.starts_with("/desktop/src-tauri/icons/") => {
-            let name = path.trim_start_matches("/desktop/src-tauri/icons/");
-            if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-') {
-                serve_from(&mut stream, studio_root()?.join("desktop/src-tauri/icons").join(name))
-            } else {
-                send_json(&mut stream, 404, &json!({"ok": false, "error": "not found"}))
-            }
+        ("GET", "/api/settings") => send_json(&mut stream, 200, &dictionary::load_settings()),
+        ("GET", "/") | ("GET", "/index.html") => serve_static(&mut stream, "index.html", INDEX_HTML),
+        ("GET", "/app.js") => serve_static(&mut stream, "app.js", APP_JS),
+        ("GET", "/styles.css") => serve_static(&mut stream, "styles.css", STYLES_CSS),
+        ("GET", "/desktop/src-tauri/icons/icon.png") => {
+            send_bytes(&mut stream, 200, "image/png", ICON_PNG.to_vec(), None)
         }
         _ => send_json(&mut stream, 404, &json!({"ok": false, "error": "not found"})),
     }
@@ -205,8 +207,20 @@ fn parse_json_body(body: &[u8]) -> Result<Value, String> {
     serde_json::from_slice(body).map_err(|e| format!("JSON 讀取失敗：{e}"))
 }
 
-fn serve_static(stream: &mut TcpStream, name: &str) -> Result<(), String> {
-    serve_from(stream, studio_root()?.join(name))
+/// Embedded UI by default. Set PROMPT_STUDIO_DEV_UI=<repo root> to serve files from disk while developing.
+fn serve_static(stream: &mut TcpStream, name: &str, embedded: &'static [u8]) -> Result<(), String> {
+    if let Ok(dir) = std::env::var("PROMPT_STUDIO_DEV_UI") {
+        if !dir.trim().is_empty() {
+            return serve_from(stream, PathBuf::from(dir).join(name));
+        }
+    }
+    let ctype = match name.rsplit('.').next() {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        _ => "application/octet-stream",
+    };
+    send_bytes(stream, 200, ctype, embedded.to_vec(), None)
 }
 
 fn serve_from(stream: &mut TcpStream, path: PathBuf) -> Result<(), String> {

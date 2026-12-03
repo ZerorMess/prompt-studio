@@ -20,6 +20,8 @@ const state = {
   saveState: "idle",
   saveTimer: null,
   panel: null,
+  settings: {},
+  update: null,
 };
 
 function esc(s) {
@@ -153,6 +155,82 @@ function normalizeData(data) {
   data.templates ||= [];
   data.characters ||= [];
   return data;
+}
+
+/* ---------- settings (data/settings.json) & updater ---------- */
+async function loadSettings() {
+  try {
+    const res = await apiFetch("/api/settings");
+    if (res.ok) return await res.json();
+  } catch (err) {}
+  return {};
+}
+
+function applySettings(s) {
+  state.settings = s || {};
+  if (state.settings.title) {
+    document.title = String(state.settings.title);
+    const h = document.querySelector(".brand h1");
+    if (h) h.textContent = String(state.settings.title);
+  }
+  if (typeof state.settings.subtitle === "string") {
+    const sm = document.querySelector(".brand small");
+    if (sm) sm.textContent = state.settings.subtitle;
+  }
+}
+
+async function initUpdater() {
+  const btn = $("btn-update");
+  if (!btn || !isDesktopBridge()) return;
+  let version = "";
+  try {
+    version = await desktopInvoke("app_version");
+  } catch (err) {
+    return; // older exe without updater commands
+  }
+  btn.hidden = false;
+  btn.textContent = "v" + version;
+  btn.title = "點一下檢查更新";
+  const check = async (silent) => {
+    btn.disabled = true;
+    try {
+      const r = await desktopInvoke("check_update");
+      if (r && r.available) {
+        state.update = r;
+        btn.textContent = "更新到 v" + r.version;
+        btn.classList.add("primary");
+        btn.title = "有新版本，點一下安裝";
+      } else {
+        state.update = null;
+        btn.textContent = "v" + version + " 已是最新";
+        btn.classList.remove("primary");
+      }
+    } catch (err) {
+      btn.textContent = "v" + version;
+      if (!silent) setStatus("err", "檢查更新失敗：" + (err && err.message ? err.message : err));
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  btn.addEventListener("click", async () => {
+    if (!state.update) {
+      await check(false);
+      return;
+    }
+    const notes = state.update.notes ? "\n\n" + String(state.update.notes).slice(0, 600) : "";
+    if (!window.confirm("要更新到 v" + state.update.version + " 嗎？\n程式會自動關閉並重新開啟，你的詞庫資料不會被更動。" + notes)) return;
+    setStatus("busy", "下載並安裝更新中…");
+    btn.disabled = true;
+    try {
+      await desktopInvoke("install_update");
+    } catch (err) {
+      btn.disabled = false;
+      setStatus("err", "更新失敗：" + (err && err.message ? err.message : err));
+    }
+  });
+  if (!new URLSearchParams(location.search).has("selfcheck") && state.settings.auto_update_check !== false) {
+    setTimeout(() => check(true), 3000);
+  }
 }
 
 /* ---------- persistence ---------- */
@@ -1204,9 +1282,11 @@ async function boot() {
   window.addEventListener("unhandledrejection", (ev) => reportError(ev.reason));
   try {
     await loadData();
+    applySettings(await loadSettings());
     setStatus("ok", "已載入");
     renderAll();
     startLiveReload();
+    initUpdater();
     if (new URLSearchParams(location.search).has("selfcheck")) {
       await runSelfCheck();
     }

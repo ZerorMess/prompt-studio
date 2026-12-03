@@ -88,6 +88,21 @@ def dictionary_path() -> Path:
     raise FileNotFoundError("找不到 data/dictionary.json 或 data/dictionary.sample.json")
 
 
+def load_settings() -> dict:
+    """Optional data/settings.json (title, subtitle, auto_update_check) for per-install branding."""
+    path = DATA / "settings.json"
+    out = {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
+        if isinstance(raw, dict):
+            for k in ("title", "subtitle", "auto_update_check"):
+                if k in raw:
+                    out[k] = raw[k]
+    except Exception:
+        pass
+    return out
+
+
 def load() -> dict:
     with dictionary_path().open(encoding="utf-8") as f:
         return json.load(f)
@@ -230,6 +245,9 @@ class Handler(SimpleHTTPRequestHandler):
                 self.wfile.write(body)
             except Exception as exc:
                 self._err(500, str(exc))
+            return
+        if path == "/api/settings":
+            self._json(load_settings())
             return
         if path == "/api/health":
             self._json({"ok": True})

@@ -27,3 +27,7 @@ _install/
 .DS_Store
 Thumbs.db
 *.log
+
+# per-install settings
+data/settings.json
+
