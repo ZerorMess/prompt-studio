@@ -238,6 +238,8 @@ dialog, .modal, .modal-back .modal {
 .builder-tool-row select { flex: 1 1 auto; min-width: 0; width: auto; }
 .builder-tool-row .btn { flex: 0 0 auto; white-space: nowrap; }
 .builder-tool-row .icon-btn { flex: 0 0 auto; }
+.builder-apply-opts { padding-top: 2px; }
+.builder-apply-opts .toggle { flex: 1 1 auto; min-width: 0; white-space: normal; line-height: 1.35; }
 .builder-clear-row { padding-top: 2px; }
 #btn-clear-all { color: var(--neg); border-color: #6b3d40; background: transparent; }
 #btn-clear-all:hover { border-color: var(--neg); color: var(--neg); background: var(--neg-bg); }
