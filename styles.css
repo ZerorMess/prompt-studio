@@ -237,6 +237,10 @@ dialog, .modal, .modal-back .modal {
 .builder-tool-row { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; }
 .builder-tool-row select { flex: 1 1 auto; min-width: 0; width: auto; }
 .builder-tool-row .btn { flex: 0 0 auto; white-space: nowrap; }
+.builder-clear-row { padding-top: 2px; }
+#btn-clear-all { color: var(--neg); border-color: #6b3d40; background: transparent; }
+#btn-clear-all:hover { border-color: var(--neg); color: var(--neg); background: var(--neg-bg); }
+#btn-undo-clear { color: var(--gold); border-color: var(--gold-dim); }
 
 .entry-list { display: flex; flex-direction: column; gap: 2px; }
 .entry-item {

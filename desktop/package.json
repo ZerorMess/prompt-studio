@@ -1,7 +1,7 @@
 {
   "name": "prompt-studio-desktop",
   "private": true,
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Prompt Studio desktop app",
   "scripts": {
     "copy-web": "node copy-web.js",
