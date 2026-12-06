@@ -825,6 +825,10 @@ function renderBuilder(opts) {
   $("btn-clear-neg").disabled = noNeg;
   $("btn-copy-both").disabled = noPos && noNeg;
   $("btn-save-tpl").disabled = noPos && noNeg;
+  $("btn-clear-all").disabled = noPos && noNeg;
+  if (promptClearUndo && (state.positive.length || state.negative.length)) {
+    dismissPromptClearUndo();
+  }
   updateRowStates();
 }
 
@@ -2612,6 +2616,51 @@ function isTypingTarget(el) {
 }
 
 /* ---------- events ---------- */
+
+const PROMPT_CLEAR_UNDO_MS = 8000;
+let promptClearUndo = null;
+
+function clonePromptList(list) {
+  return (list || []).map((item) => ({ tag: item.tag, weight: item.weight ?? null }));
+}
+
+function dismissPromptClearUndo() {
+  if (promptClearUndo && promptClearUndo.timer) clearTimeout(promptClearUndo.timer);
+  promptClearUndo = null;
+  const btn = $("btn-undo-clear");
+  if (btn) btn.hidden = true;
+}
+
+function clearAllPrompts() {
+  if (state.positive.length === 0 && state.negative.length === 0) return;
+  const snap = {
+    positive: clonePromptList(state.positive),
+    negative: clonePromptList(state.negative),
+  };
+  dismissPromptClearUndo();
+  state.positive = [];
+  state.negative = [];
+  renderBuilder();
+  const undoBtn = $("btn-undo-clear");
+  if (undoBtn) undoBtn.hidden = false;
+  setStatus("ok", tr("status.clearedAll"));
+  const timer = setTimeout(() => {
+    if (promptClearUndo && promptClearUndo.timer === timer) dismissPromptClearUndo();
+  }, PROMPT_CLEAR_UNDO_MS);
+  promptClearUndo = { positive: snap.positive, negative: snap.negative, timer };
+}
+
+function undoClearAllPrompts() {
+  if (!promptClearUndo) return;
+  const positive = promptClearUndo.positive;
+  const negative = promptClearUndo.negative;
+  dismissPromptClearUndo();
+  state.positive = positive;
+  state.negative = negative;
+  renderBuilder();
+  setStatus("ok", tr("status.undoCleared"));
+}
+
 function bindEvents() {
   const search = $("search");
   search.addEventListener("input", () => {
@@ -2720,6 +2769,16 @@ function bindEvents() {
   $("btn-clear-neg").addEventListener("click", () => {
     state.negative = [];
     renderBuilder();
+  });
+  $("btn-clear-all").addEventListener("click", clearAllPrompts);
+  $("btn-undo-clear").addEventListener("click", undoClearAllPrompts);
+  window.addEventListener("keydown", (ev) => {
+    const z = ev.key === "z" || ev.key === "Z";
+    if (!z || !(ev.ctrlKey || ev.metaKey) || ev.shiftKey || ev.altKey) return;
+    if (!promptClearUndo) return;
+    if (state.positive.length || state.negative.length) return;
+    ev.preventDefault();
+    undoClearAllPrompts();
   });
   $("btn-save-tpl").addEventListener("click", saveCurrentAsTemplate);
 
