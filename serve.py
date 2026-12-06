@@ -191,6 +191,21 @@ def normalize_document(incoming, old=None) -> dict:
     for item in doc["subcategories"] + doc["entries"] + doc["templates"] + doc["characters"]:
         item.setdefault("archived", False)
         item.setdefault("source", "user")
+    # Library fields (all optional): group (str), favorite (bool), created (date / ISO time).
+    # Stamp `created` once: keep the stored value, else the old `updated`, else now for brand-new ids.
+    for key in ("templates", "characters"):
+        old_map = index_by_id(old.get(key, []))
+        for item in doc[key]:
+            if item.get("created"):
+                continue
+            prev = old_map.get(item.get("id"))
+            if prev is not None:
+                stamp = prev.get("created") or prev.get("updated") or item.get("updated")
+            elif old:
+                stamp = now_iso()
+            else:
+                stamp = item.get("updated")
+            item["created"] = stamp or today()
     for ch in doc["characters"]:
         if ch.get("age") in (None, ""):
             ch["age"] = 19
@@ -274,7 +289,12 @@ class Handler(SimpleHTTPRequestHandler):
             self._json(load_settings())
             return
         if path == "/api/health":
-            self._json({"ok": True})
+            # `updated` lets the UI notice edits made by other tools (live reload)
+            try:
+                rev = DATA_FILE.stat().st_mtime_ns if DATA_FILE.exists() else 0
+            except OSError:
+                rev = 0
+            self._json({"ok": True, "updated": str(rev)})
             return
         if path == "/":
             self.path = "/index.html"
