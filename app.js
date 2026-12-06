@@ -826,9 +826,6 @@ function renderBuilder(opts) {
   $("btn-copy-both").disabled = noPos && noNeg;
   $("btn-save-tpl").disabled = noPos && noNeg;
   $("btn-clear-all").disabled = noPos && noNeg;
-  if (promptClearUndo && (state.positive.length || state.negative.length)) {
-    dismissPromptClearUndo();
-  }
   updateRowStates();
 }
 
@@ -838,6 +835,7 @@ function setWeight(which, i, raw) {
   const v = String(raw).trim();
   const n = Number(v);
   arr[i].weight = v === "" || !Number.isFinite(n) ? null : n;
+  notePromptMutation();
   renderBuilder();
 }
 
@@ -920,6 +918,7 @@ function renderChipRow(id, list, kind, which) {
     btn.addEventListener("click", () => {
       const arr = state[btn.getAttribute("data-del")];
       arr.splice(Number(btn.getAttribute("data-i")), 1);
+      notePromptMutation();
       renderBuilder();
     });
   });
@@ -1081,11 +1080,12 @@ function renderSelects() {
     libOptionGroups("templates", tpls, (t) => esc(t.name));
 }
 
-function addTo(which, entry) {
+function addTo(which, entry, opts) {
   const list = state[which];
   if (list.some((x) => x.tag.toLowerCase() === String(entry.tag).toLowerCase())) return;
+  if (!(opts && opts.silent)) notePromptMutation();
   list.push({ tag: entry.tag, weight: entry.weight_hint ?? null });
-  renderBuilder();
+  if (!(opts && opts.silent)) renderBuilder();
 }
 
 /* ---------- typeahead ---------- */
@@ -2004,9 +2004,39 @@ function initLibraryDrag(kind) {
   $("lib-groups").addEventListener("pointerdown", (ev) => start("group", ev));
 }
 
-function openTemplateManager() { openLibrary("templates"); }
 
-function openLibrary(kind) {
+function cssEscape(value) {
+  const s = String(value ?? "");
+  if (window.CSS && typeof CSS.escape === "function") return CSS.escape(s);
+    return s.replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
+}
+
+function focusLibraryItem(kind, id) {
+  if (!id || !$("lib-list")) return;
+  const item = libItems(kind).find((x) => x.id === id);
+  if (!item) return;
+  const prefs = libPrefs(kind);
+  prefs.q = "";
+  if ($("lib-q")) $("lib-q").value = "";
+  const g = groupOf(item);
+  prefs.group = g || LIB_NONE;
+  saveLibPrefs();
+  renderLibrary(kind);
+  let card = document.querySelector(`#lib-list .lib-card[data-id="${cssEscape(id)}"]`);
+  if (!card) {
+    prefs.group = LIB_ALL;
+    saveLibPrefs();
+    renderLibrary(kind);
+    card = document.querySelector(`#lib-list .lib-card[data-id="${cssEscape(id)}"]`);
+  }
+  if (!card) return;
+  card.classList.add("is-focused");
+  try { card.scrollIntoView({ block: "center", inline: "nearest" }); } catch (err) { card.scrollIntoView(); }
+}
+
+function openTemplateManager(focusId) { openLibrary("templates", focusId); }
+
+function openLibrary(kind, focusId) {
   const prefs = libPrefs(kind);
   const isTpl = kind === "templates";
   openModal(`
@@ -2059,7 +2089,8 @@ function openLibrary(kind) {
   });
   $("lib-close").addEventListener("click", closeModal);
   renderLibrary(kind);
-  try { $("lib-q").focus(); } catch (err) {}
+  if (focusId) focusLibraryItem(kind, focusId);
+  else try { $("lib-q").focus(); } catch (err) {}
 }
 
 function realGroup(g) {
@@ -2347,17 +2378,38 @@ function saveCurrentAsTemplate(group, fromLibrary) {
 function applyTemplate(id) {
   const t = (state.data.templates || []).find((x) => x.id === id);
   if (!t) return;
-  (t.positive || []).forEach((tag) => {
-    const found = entryByTag(tag);
-    addTo("positive", found || { tag, weight_hint: null });
-  });
-  (t.negative || []).forEach((tag) => {
-    const found = entryByTag(tag);
-    addTo("negative", found || { tag, weight_hint: null });
-  });
+  const pos = (t.positive || []).map((tag) => String(tag || "").trim()).filter(Boolean);
+  const neg = (t.negative || []).map((tag) => String(tag || "").trim()).filter(Boolean);
+  if (!pos.length && !neg.length) return;
+  const snap = {
+    positive: clonePromptList(state.positive),
+    negative: clonePromptList(state.negative),
+  };
+  const append = isTplAppend();
+  beginPromptUndoHold();
+  try {
+    if (!append) {
+      if (pos.length) state.positive = [];
+      if (neg.length) state.negative = [];
+    }
+    pos.forEach((tag) => {
+      const found = entryByTag(tag);
+      addTo("positive", found || { tag, weight_hint: null }, { silent: true });
+    });
+    neg.forEach((tag) => {
+      const found = entryByTag(tag);
+      addTo("negative", found || { tag, weight_hint: null }, { silent: true });
+    });
+  } finally {
+    endPromptUndoHold();
+  }
+  renderBuilder();
+  const changed = JSON.stringify(clonePromptList(state.positive)) !== JSON.stringify(snap.positive)
+    || JSON.stringify(clonePromptList(state.negative)) !== JSON.stringify(snap.negative);
+  if (changed) armPromptUndo(snap, tr("status.appliedTpl"));
 }
 
-function openCharacterManager() { openLibrary("characters"); }
+function openCharacterManager(focusId) { openLibrary("characters", focusId); }
 
 function newCharacter(group) {
   const c = {
@@ -2618,10 +2670,45 @@ function isTypingTarget(el) {
 /* ---------- events ---------- */
 
 const PROMPT_CLEAR_UNDO_MS = 8000;
+const TPL_APPEND_KEY = "prompt_studio_tpl_append";
 let promptClearUndo = null;
+let promptUndoHold = false;
 
 function clonePromptList(list) {
   return (list || []).map((item) => ({ tag: item.tag, weight: item.weight ?? null }));
+}
+
+function beginPromptUndoHold() { promptUndoHold = true; }
+function endPromptUndoHold() { promptUndoHold = false; }
+
+function notePromptMutation() {
+  if (promptUndoHold) return;
+  dismissPromptClearUndo();
+}
+
+function loadTplAppendPref() {
+  try {
+    const v = localStorage.getItem(TPL_APPEND_KEY);
+    if (v === "0" || v === "false") return false;
+    if (v === "1" || v === "true") return true;
+  } catch (err) {}
+  return true;
+}
+
+function saveTplAppendPref(on) {
+  try { localStorage.setItem(TPL_APPEND_KEY, on ? "1" : "0"); } catch (err) {}
+}
+
+function isTplAppend() {
+  const el = $("tpl-append");
+  return el ? !!el.checked : loadTplAppendPref();
+}
+
+function initTplAppendPref() {
+  const el = $("tpl-append");
+  if (!el) return;
+  el.checked = loadTplAppendPref();
+  el.addEventListener("change", () => saveTplAppendPref(el.checked));
 }
 
 function dismissPromptClearUndo() {
@@ -2631,23 +2718,32 @@ function dismissPromptClearUndo() {
   if (btn) btn.hidden = true;
 }
 
+function armPromptUndo(snap, statusText) {
+  dismissPromptClearUndo();
+  const undoBtn = $("btn-undo-clear");
+  if (undoBtn) undoBtn.hidden = false;
+  if (statusText) setStatus("ok", statusText);
+  const timer = setTimeout(() => {
+    if (promptClearUndo && promptClearUndo.timer === timer) dismissPromptClearUndo();
+  }, PROMPT_CLEAR_UNDO_MS);
+  promptClearUndo = { positive: snap.positive, negative: snap.negative, timer };
+}
+
 function clearAllPrompts() {
   if (state.positive.length === 0 && state.negative.length === 0) return;
   const snap = {
     positive: clonePromptList(state.positive),
     negative: clonePromptList(state.negative),
   };
-  dismissPromptClearUndo();
-  state.positive = [];
-  state.negative = [];
-  renderBuilder();
-  const undoBtn = $("btn-undo-clear");
-  if (undoBtn) undoBtn.hidden = false;
-  setStatus("ok", tr("status.clearedAll"));
-  const timer = setTimeout(() => {
-    if (promptClearUndo && promptClearUndo.timer === timer) dismissPromptClearUndo();
-  }, PROMPT_CLEAR_UNDO_MS);
-  promptClearUndo = { positive: snap.positive, negative: snap.negative, timer };
+  beginPromptUndoHold();
+  try {
+    state.positive = [];
+    state.negative = [];
+    renderBuilder();
+  } finally {
+    endPromptUndoHold();
+  }
+  armPromptUndo(snap, tr("status.clearedAll"));
 }
 
 function undoClearAllPrompts() {
@@ -2722,6 +2818,8 @@ function bindEvents() {
   $("btn-cats").addEventListener("click", () => { hideMenus(); openCategoryManager(); });
   $("btn-chars").addEventListener("click", () => { hideMenus(); openCharacterManager(); });
   $("btn-tpls").addEventListener("click", () => { hideMenus(); openTemplateManager(); });
+  $("btn-manage-char").addEventListener("click", () => openCharacterManager($("char-select").value));
+  $("btn-manage-tpl").addEventListener("click", () => openTemplateManager($("tpl-select").value));
   $("btn-export").addEventListener("click", async () => {
     hideMenus();
     if (isDesktopBridge()) {
@@ -2764,10 +2862,12 @@ function bindEvents() {
   });
   $("btn-clear-pos").addEventListener("click", () => {
     state.positive = [];
+    notePromptMutation();
     renderBuilder();
   });
   $("btn-clear-neg").addEventListener("click", () => {
     state.negative = [];
+    notePromptMutation();
     renderBuilder();
   });
   $("btn-clear-all").addEventListener("click", clearAllPrompts);
@@ -2776,7 +2876,6 @@ function bindEvents() {
     const z = ev.key === "z" || ev.key === "Z";
     if (!z || !(ev.ctrlKey || ev.metaKey) || ev.shiftKey || ev.altKey) return;
     if (!promptClearUndo) return;
-    if (state.positive.length || state.negative.length) return;
     ev.preventDefault();
     undoClearAllPrompts();
   });
@@ -2790,12 +2889,14 @@ function bindEvents() {
       clearTimeout(syncTimers[id]);
       syncTimers[id] = setTimeout(() => {
         state[which] = parsePreview(ta.value);
+        notePromptMutation();
         renderBuilder({ keepText: id });
       }, 150);
     });
     ta.addEventListener("change", () => {
       clearTimeout(syncTimers[id]);
       state[which] = parsePreview(ta.value);
+      notePromptMutation();
       renderBuilder();
     });
   });
@@ -2909,6 +3010,7 @@ async function boot() {
   applyStaticI18n();
   setStatus("", tr("status.loading"));
   bindEvents();
+  initTplAppendPref();
   const langSel = $("lang-select");
   if (langSel) langSel.addEventListener("change", () => setLanguage(langSel.value, true));
   window.addEventListener("error", (ev) => reportError(ev.error || ev.message));
