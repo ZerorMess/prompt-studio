@@ -1740,10 +1740,25 @@ function modalFocusables() {
     .filter((el) => el.offsetParent !== null);
 }
 
-async function copyText(text) {
+const copyFlashTimers = new WeakMap();
+
+function flashCopied(btn) {
+  if (!btn) return;
+  const prev = copyFlashTimers.get(btn);
+  if (prev) clearTimeout(prev);
+  btn.classList.add("is-copied");
+  const timer = setTimeout(() => {
+    btn.classList.remove("is-copied");
+    copyFlashTimers.delete(btn);
+  }, 1500);
+  copyFlashTimers.set(btn, timer);
+}
+
+async function copyText(text, btn) {
   try {
     await navigator.clipboard.writeText(text || "");
     setStatus("ok", tr("status.copied"));
+    flashCopied(btn);
   } catch {
     window.prompt(tr("copy.manual"), text || "");
   }
@@ -1918,12 +1933,12 @@ function bindEvents() {
     const id = $("tpl-select").value;
     if (id) applyTemplate(id);
   });
-  $("btn-copy-pos").addEventListener("click", () => copyText(formatPrompt(state.positive)));
-  $("btn-copy-neg").addEventListener("click", () => copyText(formatPrompt(state.negative)));
+  $("btn-copy-pos").addEventListener("click", () => copyText(formatPrompt(state.positive), $("btn-copy-pos")));
+  $("btn-copy-neg").addEventListener("click", () => copyText(formatPrompt(state.negative), $("btn-copy-neg")));
   $("btn-copy-both").addEventListener("click", () => {
     const pos = formatPrompt(state.positive);
     const neg = formatPrompt(state.negative);
-    copyText(`${tr("copy.posLabel")}\n${pos}\n\n${tr("copy.negLabel")}\n${neg}`);
+    copyText(`${tr("copy.posLabel")}\n${pos}\n\n${tr("copy.negLabel")}\n${neg}`, $("btn-copy-both"));
   });
   $("btn-clear-pos").addEventListener("click", () => {
     state.positive = [];

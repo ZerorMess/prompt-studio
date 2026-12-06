@@ -413,6 +413,11 @@ label.field input:focus, label.field textarea:focus, label.field select:focus { 
 .icon-btn:hover { border-color: var(--gold); color: var(--gold); }
 .icon-btn.pos { color: var(--pos); border-color: #3d6b52; }
 .icon-btn.neg { color: var(--neg); border-color: #6b3d40; }
+.icon-btn.primary { background: #3a2f1c; border-color: var(--gold-dim); color: var(--gold); }
+.icon-btn.primary:hover { background: #4a3c22; }
+.copy-btn .icon-check { display: none; }
+.copy-btn.is-copied .icon-clipboard { display: none; }
+.copy-btn.is-copied .icon-check { display: block; }
 .icon-btn.pos[aria-pressed="true"] { background: var(--pos); color: #0f2018; border-color: var(--pos); }
 .icon-btn.neg[aria-pressed="true"] { background: var(--neg); color: #2a1112; border-color: var(--neg); }
 .entry-item .row-btns .icon-btn:not([aria-pressed="true"]) { opacity: 0.75; }
