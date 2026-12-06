@@ -840,6 +840,42 @@ function focusChip(which, i, selector) {
   if (el) el.focus();
 }
 
+const LONGCHIP_KEY = "prompt_studio_longchip";
+const LONGCHIP_CHARS = 80;
+
+function isLongTag(tag) {
+  const s = String(tag || "");
+  return s.length > LONGCHIP_CHARS || /\n/.test(s);
+}
+
+function longChipSize() {
+  try {
+    const sz = JSON.parse(localStorage.getItem(LONGCHIP_KEY) || "null");
+    if (!sz) return null;
+    const w = Number(sz.w);
+    const h = Number(sz.h);
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w < 120 || h < 60) return null;
+    return { w: Math.round(w), h: Math.round(h) };
+  } catch (err) {
+    return null;
+  }
+}
+
+function bindLongChipResize(chip) {
+  if (!window.ResizeObserver) return;
+  let timer = null;
+  const obs = new ResizeObserver(() => {
+    if (!chip.classList.contains("is-long")) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const r = chip.getBoundingClientRect();
+      if (r.width < 120 || r.height < 60) return;
+      try { localStorage.setItem(LONGCHIP_KEY, JSON.stringify({ w: Math.round(r.width), h: Math.round(r.height) })); } catch (err) {}
+    }, 200);
+  });
+  obs.observe(chip);
+}
+
 function renderChipRow(id, list, kind, which) {
   const el = $(id);
   const ctx = colorCtx();
@@ -849,11 +885,15 @@ function renderChipRow(id, list, kind, which) {
     .map((item, i) => {
       const found = entryByTag(item.tag);
       const col = found ? effectiveColor(found, ctx) : "";
-      return `<span class="tagchip ${kind}${col ? " has-color" : ""}" tabindex="0" data-which="${which}" data-i="${i}" title="${esc(tr("builder.dragTitle"))}"${col ? colorStyle(col) : ""}>
+      const long = isLongTag(item.tag);
+      const size = long ? longChipSize() : null;
+      const sizeStyle = size ? ` style="width:${size.w}px;height:${size.h}px"` : "";
+      const tip = long ? tr("builder.longChipTitle") : tr("builder.dragTitle");
+      return `<span class="tagchip ${kind}${col ? " has-color" : ""}${long ? " is-long" : ""}" tabindex="0" data-which="${which}" data-i="${i}" title="${esc(tip)}"${col ? colorStyle(col) : ""}${sizeStyle}>
         <span class="grip" aria-hidden="true"></span>
         <span class="chip-label">${esc(item.tag)}</span>
         <input class="w" data-which="${which}" data-i="${i}" value="${esc(item.weight ?? "")}" title="${esc(tr("builder.weightTitle"))}" />
-        <button type="button" data-del="${which}" data-i="${i}" title="${esc(tr("common.remove"))}">×</button>
+        <button type="button" data-del="${which}" data-i="${i}" title="${esc(tr("common.remove"))}" aria-label="${esc(tr("common.remove"))}">×</button>
       </span>`;
     })
     .join("");
@@ -878,6 +918,7 @@ function renderChipRow(id, list, kind, which) {
       renderBuilder();
     });
   });
+  el.querySelectorAll(".tagchip.is-long").forEach(bindLongChipResize);
   el.querySelectorAll(".tagchip").forEach((chip) => {
     chip.addEventListener("keydown", (ev) => {
       if (ev.target !== chip || !ev.altKey || (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight")) return;
@@ -937,6 +978,7 @@ function initChipDrag() {
     if (ev.button !== 0 || !ev.target.closest) return;
     const chip = ev.target.closest(".tagchip");
     if (!chip || ev.target.closest("input, button")) return;
+    if (chip.classList.contains("is-long") && !ev.target.closest(".grip")) return;
     chipDrag = {
       chip,
       which: chip.getAttribute("data-which"),
@@ -1492,14 +1534,16 @@ function libPrefs(kind) {
     try { saved = JSON.parse(localStorage.getItem(LIB_PREFS_KEY) || "{}") || {}; } catch (err) { saved = {}; }
     state.libPrefs = {};
     Object.keys(LIB).forEach((k) => {
-      const s = saved[k] || {};
+      const row = saved[k] || {};
       state.libPrefs[k] = {
-        group: typeof s.group === "string" ? s.group : LIB_ALL,
-        sort: ["new", "updated", "name", "custom"].includes(s.sort) ? s.sort : "new",
-        favFirst: s.favFirst !== false,
+        group: typeof row.group === "string" ? row.group : LIB_ALL,
+        sort: ["new", "updated", "name", "custom"].includes(row.sort) ? row.sort : "new",
+        favFirst: row.favFirst !== false,
         q: "",
       };
     });
+    const split = Number(saved.split);
+    state.libPrefs.split = Number.isFinite(split) ? split : 0.22;
   }
   return state.libPrefs[kind];
 }
@@ -1507,12 +1551,111 @@ function libPrefs(kind) {
 function saveLibPrefs() {
   try {
     const out = {};
-    Object.keys(state.libPrefs || {}).forEach((k) => {
-      const p = state.libPrefs[k];
+    Object.keys(LIB).forEach((k) => {
+      const p = (state.libPrefs || {})[k];
+      if (!p) return;
       out[k] = { group: p.group, sort: p.sort, favFirst: p.favFirst };
     });
+    if (state.libPrefs && Number.isFinite(Number(state.libPrefs.split))) out.split = Number(state.libPrefs.split);
     localStorage.setItem(LIB_PREFS_KEY, JSON.stringify(out));
   } catch (err) {}
+}
+
+const LIB_SPLIT_MIN_LEFT = 140;
+const LIB_SPLIT_MIN_RIGHT = 260;
+const LIB_SPLIT_MIN_TOP = 80;
+const LIB_SPLIT_MIN_BOTTOM = 160;
+
+function libSplitRatio() {
+  libPrefs("templates");
+  const r = Number(state.libPrefs.split);
+  return Number.isFinite(r) ? Math.min(0.55, Math.max(0.14, r)) : 0.22;
+}
+
+function libMainStacked(main) {
+  return main && getComputedStyle(main).flexDirection === "column";
+}
+
+function applyLibSplit() {
+  const main = document.querySelector(".lib-main");
+  const left = $("lib-groups");
+  const split = $("lib-split");
+  if (!main || !left || !split) return;
+  const stacked = libMainStacked(main);
+  const ratio = libSplitRatio();
+  if (stacked) {
+    const total = main.clientHeight;
+    const raw = Math.round(total * ratio);
+    const size = Math.max(LIB_SPLIT_MIN_TOP, Math.min(raw, Math.max(LIB_SPLIT_MIN_TOP, total - LIB_SPLIT_MIN_BOTTOM)));
+    left.style.flexBasis = size + "px";
+    left.style.width = "";
+    left.style.height = size + "px";
+    split.setAttribute("aria-orientation", "horizontal");
+    split.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
+  } else {
+    const total = main.clientWidth;
+    const raw = Math.round(total * ratio);
+    const size = Math.max(LIB_SPLIT_MIN_LEFT, Math.min(raw, Math.max(LIB_SPLIT_MIN_LEFT, total - LIB_SPLIT_MIN_RIGHT)));
+    left.style.flexBasis = size + "px";
+    left.style.width = size + "px";
+    left.style.height = "";
+    split.setAttribute("aria-orientation", "vertical");
+    split.setAttribute("aria-valuenow", String(Math.round((size / Math.max(total, 1)) * 100)));
+  }
+  split.setAttribute("aria-valuemin", "14");
+  split.setAttribute("aria-valuemax", "55");
+}
+
+function initLibSplit() {
+  const split = $("lib-split");
+  const main = document.querySelector(".lib-main");
+  if (!split || !main) return;
+  applyLibSplit();
+  const onMove = (ev) => {
+    const pt = ev.touches && ev.touches[0] ? ev.touches[0] : ev;
+    const r = main.getBoundingClientRect();
+    const stacked = libMainStacked(main);
+    const ratio = stacked
+      ? (pt.clientY - r.top) / Math.max(r.height, 1)
+      : (pt.clientX - r.left) / Math.max(r.width, 1);
+    state.libPrefs.split = Math.min(0.55, Math.max(0.14, ratio));
+    applyLibSplit();
+  };
+  const onUp = () => {
+    document.body.classList.remove("lib-splitting");
+    document.removeEventListener("pointermove", onMove, true);
+    document.removeEventListener("pointerup", onUp, true);
+    document.removeEventListener("pointercancel", onUp, true);
+    saveLibPrefs();
+  };
+  split.addEventListener("pointerdown", (ev) => {
+    if (ev.button != null && ev.button !== 0) return;
+    ev.preventDefault();
+    libPrefs("templates");
+    document.body.classList.add("lib-splitting");
+    document.addEventListener("pointermove", onMove, true);
+    document.addEventListener("pointerup", onUp, true);
+    document.addEventListener("pointercancel", onUp, true);
+  });
+  split.addEventListener("keydown", (ev) => {
+    const step = ev.shiftKey ? 0.05 : 0.02;
+    let r = libSplitRatio();
+    if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") r -= step;
+    else if (ev.key === "ArrowRight" || ev.key === "ArrowDown") r += step;
+    else if (ev.key === "Home") r = 0.14;
+    else if (ev.key === "End") r = 0.55;
+    else return;
+    ev.preventDefault();
+    state.libPrefs.split = Math.min(0.55, Math.max(0.14, r));
+    applyLibSplit();
+    saveLibPrefs();
+  });
+  if (!window.__psLibSplitResize) {
+    window.__psLibSplitResize = true;
+    window.addEventListener("resize", () => {
+      if (document.querySelector(".lib-main")) applyLibSplit();
+    });
+  }
 }
 
 function groupOf(item) {
@@ -1866,21 +2009,26 @@ function openLibrary(kind) {
     <p class="helper">${isTpl ? tr("tpl.helper") : tr("char.helper")}</p>
     <div class="lib-toolbar">
       <input type="search" id="lib-q" class="lib-search" placeholder="${esc(tr("lib.search"))}" aria-label="${esc(tr("lib.search"))}" value="${esc(prefs.q)}" />
-      <label class="lib-sort"><span>${tr("lib.sortLabel")}</span>
-        <select id="lib-sort">
-          <option value="new">${tr("lib.sortNew")}</option>
-          <option value="updated">${tr("lib.sortUpdated")}</option>
-          <option value="name">${tr("lib.sortName")}</option>
-          <option value="custom">${tr("lib.sortCustom")}</option>
-        </select>
-      </label>
-      <label class="toggle"><input type="checkbox" id="lib-favfirst" ${prefs.favFirst ? "checked" : ""} /> ${tr("lib.favFirst")}</label>
-      <span class="muted lib-count" id="lib-count"></span>
     </div>
-    <p class="helper lib-order-hint" id="lib-order-hint" hidden></p>
     <div class="lib-main">
       <nav class="lib-groups" id="lib-groups" aria-label="${esc(tr("lib.groups"))}"></nav>
-      <div class="lib-list" id="lib-list"></div>
+      <div class="lib-split" id="lib-split" role="separator" aria-orientation="vertical" aria-label="${esc(tr("lib.split"))}" tabindex="0"></div>
+      <div class="lib-right">
+        <div class="lib-right-bar">
+          <label class="lib-sort"><span>${tr("lib.sortLabel")}</span>
+            <select id="lib-sort">
+              <option value="new">${tr("lib.sortNew")}</option>
+              <option value="updated">${tr("lib.sortUpdated")}</option>
+              <option value="name">${tr("lib.sortName")}</option>
+              <option value="custom">${tr("lib.sortCustom")}</option>
+            </select>
+          </label>
+          <label class="toggle"><input type="checkbox" id="lib-favfirst" ${prefs.favFirst ? "checked" : ""} /> ${tr("lib.favFirst")}</label>
+          <span class="muted lib-count" id="lib-count"></span>
+        </div>
+        <p class="helper lib-order-hint" id="lib-order-hint" hidden></p>
+        <div class="lib-list" id="lib-list"></div>
+      </div>
     </div>
     <div class="modal-actions">
       <button type="button" class="btn primary" id="lib-new">${isTpl ? tr("tpl.fromBuilder") : tr("char.new")}</button>
@@ -1898,6 +2046,7 @@ function openLibrary(kind) {
   $("lib-list").addEventListener("click", (ev) => onLibListClick(kind, ev));
   $("lib-list").addEventListener("change", (ev) => onLibListChange(kind, ev));
   initLibraryDrag(kind);
+  initLibSplit();
   $("lib-new").addEventListener("click", () => {
     const g = realGroup(prefs.group);
     if (isTpl) saveCurrentAsTemplate(g, true);
@@ -1918,15 +2067,12 @@ function renderLibrary(kind) {
   const groups = libGroups(kind);
   if (!groups.includes(prefs.group) && ![LIB_ALL, LIB_FAV, LIB_RECENT, LIB_NONE].includes(prefs.group)) prefs.group = LIB_ALL;
   const counts = libCounts(kind);
-  const canMoveGroups = groups.length > 1;
-  const row = (key, label, extraCls, editable, groupIndex) => `
+  const row = (key, label, extraCls, editable) => `
     <div class="lib-group${prefs.group === key ? " active" : ""}${extraCls ? " " + extraCls : ""}${editable ? " is-movable" : ""}"${editable ? ` data-group-row="${esc(key)}"` : ""}>
       ${editable ? `<button type="button" class="icon-btn lib-drag" data-drag-group="${esc(key)}" title="${esc(tr("lib.dragGroup"))}" aria-label="${esc(tr("lib.dragGroup"))}">☰</button>` : ""}
       <button type="button" class="lib-group-btn" data-group="${esc(key)}" aria-pressed="${prefs.group === key}">
         <span class="lib-group-name">${label}</span><span class="lib-group-count">${counts[key] || 0}</span>
       </button>
-      ${editable && canMoveGroups ? `<button type="button" class="icon-btn lib-move" data-move-group="${esc(key)}" data-dir="-1" ${groupIndex === 0 ? "disabled" : ""} title="${esc(tr("lib.moveUp"))}" aria-label="${esc(tr("lib.moveUp"))}">▲</button>
-      <button type="button" class="icon-btn lib-move" data-move-group="${esc(key)}" data-dir="1" ${groupIndex === groups.length - 1 ? "disabled" : ""} title="${esc(tr("lib.moveDown"))}" aria-label="${esc(tr("lib.moveDown"))}">▼</button>` : ""}
       ${editable ? `<button type="button" class="icon-btn lib-rename" data-rename="${esc(key)}" title="${esc(tr("lib.renameGroup"))}" aria-label="${esc(tr("lib.renameGroup"))}">✎</button>` : ""}
     </div>`;
   $("lib-groups").innerHTML =
@@ -1934,7 +2080,7 @@ function renderLibrary(kind) {
     row(LIB_RECENT, esc(tr("lib.recent")), "", false) +
     row(LIB_FAV, "★ " + esc(tr("lib.fav")), "fav", false) +
     `<div class="lib-group-sep"></div>` +
-    groups.map((g, i) => row(g, esc(g), "", true, i)).join("") +
+    groups.map((g) => row(g, esc(g), "", true)).join("") +
     row(LIB_NONE, esc(tr("lib.uncategorized")), "none", false) +
     `<button type="button" class="btn ghost lib-add-group" id="lib-add-group">${tr("lib.newGroup")}</button>`;
 

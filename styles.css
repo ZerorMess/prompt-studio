@@ -461,6 +461,7 @@ input[type="color"]:focus-visible, .toggle input:focus-visible, .check input:foc
 }
 .modal.modal-lib .modal-body { display: flex; flex-direction: column; overflow: hidden; padding: 12px 16px 0; }
 .lib-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.lib-right-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
 .lib-search {
   flex: 1 1 240px; min-width: 0; background: var(--bg); color: var(--text); color-scheme: dark;
   border: 1px solid var(--line-strong); border-radius: 999px; padding: 7px 14px; outline: none;
@@ -472,11 +473,25 @@ input[type="color"]:focus-visible, .toggle input:focus-visible, .check input:foc
   border: 1px solid var(--line-strong); border-radius: 8px; padding: 5px 8px;
 }
 .lib-count { margin-left: auto; white-space: nowrap; }
-.lib-main { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 12px; }
+.lib-main { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: row; align-items: stretch; }
 .lib-groups {
+  flex: 0 0 220px; width: 220px; min-width: 0; min-height: 0;
   overflow: auto; display: flex; flex-direction: column; gap: 2px;
-  padding: 0 8px 12px 0; border-right: 1px solid var(--line);
+  padding: 0 8px 12px 0;
 }
+.lib-split {
+  flex: 0 0 8px; width: 8px; cursor: col-resize; position: relative; touch-action: none;
+  background: transparent; align-self: stretch;
+}
+.lib-split::before {
+  content: ""; position: absolute; top: 10px; bottom: 10px; left: 3px; width: 2px;
+  border-radius: 2px; background: var(--line-strong);
+}
+.lib-split:hover::before, .lib-split:focus-visible::before,
+body.lib-splitting .lib-split::before { background: var(--gold); }
+.lib-right { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding-left: 8px; }
+body.lib-splitting, body.lib-splitting * { cursor: col-resize !important; user-select: none !important; }
+body.lib-splitting .lib-main { cursor: col-resize; }
 .lib-group { display: flex; align-items: center; gap: 2px; border-radius: 8px; border: 2px solid transparent; }
 .lib-group:hover { background: var(--bg); }
 .lib-group.active { border-color: var(--gold-dim); background: var(--bg); }
@@ -524,8 +539,16 @@ input[type="color"]:focus-visible, .toggle input:focus-visible, .check input:foc
 .lib-empty { padding: 24px 4px; }
 .field-fav { align-self: end; padding-bottom: 8px; }
 @media (max-width: 760px) {
-  .lib-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .lib-groups { flex-direction: row; overflow-x: auto; overflow-y: hidden; border-right: 0; border-bottom: 1px solid var(--line); padding: 0 0 8px; }
+  .lib-main { flex-direction: column; }
+  .lib-groups {
+    flex: 0 0 auto; width: auto; height: 120px;
+    flex-direction: row; overflow-x: auto; overflow-y: hidden;
+    padding: 0 0 8px;
+  }
+  .lib-split { flex: 0 0 8px; width: auto; height: 8px; cursor: row-resize; }
+  .lib-split::before { top: 3px; bottom: auto; left: 16px; right: 16px; width: auto; height: 2px; }
+  body.lib-splitting, body.lib-splitting * { cursor: row-resize !important; }
+  .lib-right { padding-left: 0; padding-top: 4px; }
   .lib-group { flex: 0 0 auto; }
   .lib-group-sep { width: 1px; height: auto; margin: 4px 2px; }
   .lib-add-group { margin-top: 0; flex: 0 0 auto; }
@@ -542,10 +565,36 @@ input[type="color"]:focus-visible, .toggle input:focus-visible, .check input:foc
 .lib-card.drop-after, .lib-group.drop-after { box-shadow: inset 0 -3px 0 0 var(--gold); }
 body.lib-dragging, body.lib-dragging * { cursor: grabbing !important; user-select: none !important; }
 .lib-list.is-reorder .lib-card { transition: box-shadow 0.12s ease; }
-.lib-group.is-movable .lib-drag, .lib-group.is-movable .lib-move { opacity: 0; }
-.lib-group.is-movable:hover .lib-drag, .lib-group.is-movable:hover .lib-move,
-.lib-group.is-movable.active .lib-drag, .lib-group.is-movable.active .lib-move,
-.lib-group.is-movable .lib-drag:focus-visible, .lib-group.is-movable .lib-move:focus-visible { opacity: 1; }
+.lib-group.is-movable .lib-drag { opacity: 0; }
+.lib-group.is-movable:hover .lib-drag, .lib-group.is-movable.active .lib-drag,
+.lib-group.is-movable .lib-drag:focus-visible { opacity: 1; }
 @media (max-width: 760px) {
-  .lib-group.is-movable .lib-drag, .lib-group.is-movable .lib-move { opacity: 1; }
+  .lib-group.is-movable .lib-drag { opacity: 1; }
+}
+
+/* Long prompt chips (full H3 / template text): rectangle that fits the text, not a pill/ellipse */
+.tagchip.is-long {
+  display: flex; flex-direction: row; flex-wrap: wrap; align-items: flex-start;
+  width: 100%; max-width: 100%; min-width: 160px; min-height: 80px;
+  height: 160px; box-sizing: border-box;
+  border-radius: 10px; padding: 8px 28px 8px 10px;
+  position: relative; resize: both; overflow: auto;
+  white-space: normal; line-height: 1.45;
+}
+.tagchip.is-long .chip-label {
+  display: block; flex: 1 1 auto; min-width: 0; width: 100%;
+  white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
+  cursor: text; user-select: text; padding-right: 4px;
+}
+.tagchip.is-long .w { margin-left: auto; }
+.tagchip.is-long > button[data-del] {
+  position: absolute; top: 4px; right: 4px;
+  width: 22px; height: 22px; padding: 0; font-size: 16px; line-height: 22px;
+  border-radius: 6px;
+}
+.tagchip.is-long > button[data-del]:hover { background: rgba(255,255,255,0.08); }
+.tagchip.is-long .grip { flex: 0 0 auto; margin-top: 4px; cursor: grab; }
+.chip-ghost.is-long {
+  width: 240px !important; height: 72px !important; overflow: hidden !important;
+  border-radius: 10px !important; resize: none !important;
 }
