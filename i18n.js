@@ -191,7 +191,8 @@ window.I18N = {
     "lib.customRecentLock": "「最近新增」是依加入時間排列的，請改選一個分類或「全部」再調整自訂順序。",
     "lib.favFirstCustom": "自訂排序時會依你排出的順序顯示，不會把我的最愛另外置頂。",
     "lib.split": "拖曳以調整左右欄寬度",
-    "builder.longChipTitle": "從左側網點拖曳可調整順序；右下角可拉大或縮小這個框"
+    "builder.longChipTitle": "從左側網點拖曳可調整順序；右下角可拉大或縮小這個框",
+    "char.copyTraits": "複製特徵詞"
   },
   "en": {
     "app.title": "Prompt Studio",
@@ -385,7 +386,8 @@ window.I18N = {
     "lib.customRecentLock": "Recently added is sorted by time. Choose a group or All to set a custom order.",
     "lib.favFirstCustom": "In custom order, items stay where you put them (favorites are not moved to the top).",
     "lib.split": "Drag to resize the columns",
-    "builder.longChipTitle": "Drag the grip on the left to reorder; drag the corner to resize this box"
+    "builder.longChipTitle": "Drag the grip on the left to reorder; drag the corner to resize this box",
+    "char.copyTraits": "Copy feature tags"
   },
   "ja": {
     "app.title": "プロンプトスタジオ",
@@ -579,7 +581,8 @@ window.I18N = {
     "lib.customRecentLock": "「最近追加」は追加日時順です。カスタム順にするには分類または「すべて」を選んでください。",
     "lib.favFirstCustom": "カスタム順では指定した順番のまま表示され、お気に入りは先頭に集めません。",
     "lib.split": "ドラッグして左右の幅を変更",
-    "builder.longChipTitle": "左のハンドルで並べ替え、右下で大きさを変更できます"
+    "builder.longChipTitle": "左のハンドルで並べ替え、右下で大きさを変更できます",
+    "char.copyTraits": "特徴タグをコピー"
   },
   "zh-CN": {
     "app.title": "提示词工作室",
@@ -773,7 +776,8 @@ window.I18N = {
     "lib.customRecentLock": "“最近新增”按加入时间排列，请改选一个分类或“全部”再调整自定义顺序。",
     "lib.favFirstCustom": "自定义排序时会按你排出的顺序显示，不会把收藏另外置顶。",
     "lib.split": "拖动以调整左右栏宽度",
-    "builder.longChipTitle": "从左侧网点拖曳可调整顺序；右下角可拉大或缩小这个框"
+    "builder.longChipTitle": "从左侧网点拖曳可调整顺序；右下角可拉大或缩小这个框",
+    "char.copyTraits": "复制特征词"
   },
   "ko": {
     "app.title": "프롬프트 스튜디오",
@@ -967,6 +971,7 @@ window.I18N = {
     "lib.customRecentLock": "‘최근 추가’는 추가된 시간순입니다. 사용자 지정 순서를 바꾸려면 분류 또는 전체를 선택하세요.",
     "lib.favFirstCustom": "사용자 지정 정렬에서는 지정한 순서를 유지하며 즐겨찾기를 맨 위로 모으지 않습니다.",
     "lib.split": "드래그하여 좌우 너비 조절",
-    "builder.longChipTitle": "왼쪽 핸들로 순서를 바꾸고, 오른쪽 아래 모서리로 크기를 조절합니다"
+    "builder.longChipTitle": "왼쪽 핸들로 순서를 바꾸고, 오른쪽 아래 모서리로 크기를 조절합니다",
+    "char.copyTraits": "특징 태그 복사"
   }
 };

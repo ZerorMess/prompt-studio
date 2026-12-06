@@ -236,6 +236,8 @@ function colorDot(color) {
   return color ? `<span class="cdot" style="--c:${color}"></span>` : "";
 }
 
+const COPY_ICONS = `<svg class="icon-clipboard" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="4.5" y="3.5" width="8" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="6" y="1.5" width="5" height="3" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><svg class="icon-check" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
 const ICONS = {
   plus: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>',
   minus: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 8h10" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>',
@@ -2125,6 +2127,7 @@ function renderLibrary(kind) {
             <span class="lib-actions">
               ${reorder ? `<button type="button" class="icon-btn lib-move" data-move-item="${esc(x.id)}" data-dir="-1" ${i === 0 ? "disabled" : ""} title="${esc(tr("lib.moveUp"))}" aria-label="${esc(tr("lib.moveUp"))}">▲</button>
               <button type="button" class="icon-btn lib-move" data-move-item="${esc(x.id)}" data-dir="1" ${i === items.length - 1 ? "disabled" : ""} title="${esc(tr("lib.moveDown"))}" aria-label="${esc(tr("lib.moveDown"))}">▼</button>` : ""}
+              ${isTpl ? "" : `<button type="button" class="icon-btn copy-btn" data-copy-char="${esc(x.id)}" title="${esc(tr("char.copyTraits"))}" aria-label="${esc(tr("char.copyTraits"))}">${COPY_ICONS}</button>`}
               <button type="button" class="btn" data-${isTpl ? "apply" : "ins"}="${esc(x.id)}">${isTpl ? tr("common.apply") : tr("char.insert")}</button>
               <button type="button" class="btn" data-edit="${esc(x.id)}">${tr("common.edit")}</button>
               <button type="button" class="btn danger" data-arc="${esc(x.id)}">${x.archived ? tr("common.unarchive") : tr("common.archive")}</button>
@@ -2233,6 +2236,12 @@ function onLibListClick(kind, ev) {
     return;
   }
   if ((item = find("data-apply"))) { applyTemplate(item.id); closeModal(); return; }
+  if (ev.target.closest("[data-copy-char]")) {
+    const btn = ev.target.closest("[data-copy-char]");
+    const card = libItems(kind).find((x) => x.id === btn.getAttribute("data-copy-char"));
+    if (card) copyCharacterTraits(card, btn);
+    return;
+  }
   if ((item = find("data-ins"))) { insertCharacter(item.id); closeModal(); return; }
   if ((item = find("data-edit"))) { if (kind === "templates") editTemplate(item); else editCharacter(item); return; }
   if ((item = find("data-arc"))) {
@@ -2409,17 +2418,32 @@ function editCharacter(c) {
   });
 }
 
-function insertCharacter(id) {
-  const c = (state.data.characters || []).find((x) => x.id === id);
-  if (!c) return;
+function characterFeatureTags(c) {
+  if (!c) return [];
   const pos = [];
   if (c.lora_trigger && String(c.lora_trigger).trim()) pos.push(String(c.lora_trigger).trim());
   const age = c.age ?? 19;
   const ageTag = `${age}-year-old adult woman`;
   pos.push(ageTag);
   (c.traits || []).forEach((t) => {
-    if (t && t !== ageTag) pos.push(String(t).trim());
+    const tag = String(t || "").trim();
+    if (tag && tag !== ageTag) pos.push(tag);
   });
+  return pos;
+}
+
+function characterFeatureText(c) {
+  return characterFeatureTags(c).join(", ");
+}
+
+function copyCharacterTraits(c, btn) {
+  copyText(characterFeatureText(c), btn);
+}
+
+function insertCharacter(id) {
+  const c = (state.data.characters || []).find((x) => x.id === id);
+  if (!c) return;
+  const pos = characterFeatureTags(c);
   // optional negative tags on the card (array or comma-separated text)
   const rawNeg = c.negative;
   const neg = (Array.isArray(rawNeg) ? rawNeg : String(rawNeg || "").split(/[,，]/))
