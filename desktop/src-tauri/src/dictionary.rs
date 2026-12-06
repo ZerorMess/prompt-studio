@@ -341,7 +341,8 @@ fn normalize_document(incoming: Value, old: Option<Value>) -> Result<Value, Stri
         }
     }
 
-    // Library fields (all optional): group (string), favorite (bool), created (date / ISO time).
+    // Library fields (all optional): group (string), favorite (bool), created (date / ISO time), order (number).
+    // Do not invent `order` here: a missing value means “unranked” and Custom sort lists those first.
     // Stamp `created` once: keep the stored value, else the old `updated`, else now for brand-new ids.
     for key in ["templates", "characters"] {
         let old_list = match old_obj.as_ref() {

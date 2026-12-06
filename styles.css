@@ -531,3 +531,21 @@ input[type="color"]:focus-visible, .toggle input:focus-visible, .check input:foc
   .lib-add-group { margin-top: 0; flex: 0 0 auto; }
   .lib-count { margin-left: 0; }
 }
+
+.lib-order-hint { margin: 0 0 8px; }
+.toggle.is-disabled { opacity: 0.55; }
+.lib-drag { cursor: grab; color: var(--text-dim); font-size: 13px; }
+.lib-drag:hover { color: var(--gold); border-color: var(--gold); }
+.lib-move { font-size: 10px; }
+.lib-card.is-dragging, .lib-group.is-dragging { opacity: 0.45; }
+.lib-card.drop-before, .lib-group.drop-before { box-shadow: inset 0 3px 0 0 var(--gold); }
+.lib-card.drop-after, .lib-group.drop-after { box-shadow: inset 0 -3px 0 0 var(--gold); }
+body.lib-dragging, body.lib-dragging * { cursor: grabbing !important; user-select: none !important; }
+.lib-list.is-reorder .lib-card { transition: box-shadow 0.12s ease; }
+.lib-group.is-movable .lib-drag, .lib-group.is-movable .lib-move { opacity: 0; }
+.lib-group.is-movable:hover .lib-drag, .lib-group.is-movable:hover .lib-move,
+.lib-group.is-movable.active .lib-drag, .lib-group.is-movable.active .lib-move,
+.lib-group.is-movable .lib-drag:focus-visible, .lib-group.is-movable .lib-move:focus-visible { opacity: 1; }
+@media (max-width: 760px) {
+  .lib-group.is-movable .lib-drag, .lib-group.is-movable .lib-move { opacity: 1; }
+}
