@@ -854,10 +854,9 @@ function longChipSize() {
   try {
     const sz = JSON.parse(localStorage.getItem(LONGCHIP_KEY) || "null");
     if (!sz) return null;
-    const w = Number(sz.w);
     const h = Number(sz.h);
-    if (!Number.isFinite(w) || !Number.isFinite(h) || w < 120 || h < 60) return null;
-    return { w: Math.round(w), h: Math.round(h) };
+    if (!Number.isFinite(h) || h < 60) return null;
+    return { h: Math.round(h) };
   } catch (err) {
     return null;
   }
@@ -871,8 +870,8 @@ function bindLongChipResize(chip) {
     clearTimeout(timer);
     timer = setTimeout(() => {
       const r = chip.getBoundingClientRect();
-      if (r.width < 120 || r.height < 60) return;
-      try { localStorage.setItem(LONGCHIP_KEY, JSON.stringify({ w: Math.round(r.width), h: Math.round(r.height) })); } catch (err) {}
+      if (r.height < 60) return;
+      try { localStorage.setItem(LONGCHIP_KEY, JSON.stringify({ h: Math.round(r.height) })); } catch (err) {}
     }, 200);
   });
   obs.observe(chip);
@@ -889,7 +888,7 @@ function renderChipRow(id, list, kind, which) {
       const col = found ? effectiveColor(found, ctx) : "";
       const long = isLongTag(item.tag);
       const size = long ? longChipSize() : null;
-      const sizeStyle = size ? ` style="width:${size.w}px;height:${size.h}px"` : "";
+      const sizeStyle = size ? ` style="height:${size.h}px"` : "";
       const tip = long ? tr("builder.longChipTitle") : tr("builder.dragTitle");
       return `<span class="tagchip ${kind}${col ? " has-color" : ""}${long ? " is-long" : ""}" tabindex="0" data-which="${which}" data-i="${i}" title="${esc(tip)}"${col ? colorStyle(col) : ""}${sizeStyle}>
         <span class="grip" aria-hidden="true"></span>
