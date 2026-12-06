@@ -341,6 +341,39 @@ fn normalize_document(incoming: Value, old: Option<Value>) -> Result<Value, Stri
         }
     }
 
+    // Library fields (all optional): group (string), favorite (bool), created (date / ISO time).
+    // Stamp `created` once: keep the stored value, else the old `updated`, else now for brand-new ids.
+    for key in ["templates", "characters"] {
+        let old_list = match old_obj.as_ref() {
+            Some(o) => as_object_list(o.get(key))?,
+            None => Vec::new(),
+        };
+        let old_map = index_by_id(&old_list);
+        let has_old = old_obj.is_some();
+        if let Some(Value::Array(items)) = doc.get_mut(key) {
+            for item in items {
+                if let Value::Object(m) = item {
+                    let has_created = matches!(m.get("created"), Some(Value::String(s)) if !s.is_empty());
+                    if has_created {
+                        continue;
+                    }
+                    let non_empty = |v: Option<&Value>| -> Option<String> {
+                        v.and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string())
+                    };
+                    let id = m.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let stamp = match old_map.get(&id) {
+                        Some(prev) => non_empty(prev.get("created"))
+                            .or_else(|| non_empty(prev.get("updated")))
+                            .or_else(|| non_empty(m.get("updated"))),
+                        None if has_old => Some(now_iso()),
+                        None => non_empty(m.get("updated")),
+                    };
+                    m.insert("created".into(), Value::String(stamp.unwrap_or_else(today)));
+                }
+            }
+        }
+    }
+
     if let Some(Value::Array(chars)) = doc.get_mut("characters") {
         for ch in chars {
             if let Value::Object(c) = ch {

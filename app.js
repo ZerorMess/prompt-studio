@@ -1009,15 +1009,29 @@ function initChipDrag() {
   });
 }
 
+function libOptionGroups(kind, items, label) {
+  const opt = (x) => `<option value="${esc(x.id)}">${label(x)}</option>`;
+  const sorted = newestFirst(kind, items);
+  const favs = sorted.filter((x) => x.favorite);
+  let html = favs.length ? `<optgroup label="★ ${esc(tr("lib.fav"))}">${favs.map(opt).join("")}</optgroup>` : "";
+  libGroups(kind).forEach((g) => {
+    const rows = sorted.filter((x) => groupOf(x) === g);
+    if (rows.length) html += `<optgroup label="${esc(g)}">${rows.map(opt).join("")}</optgroup>`;
+  });
+  const rest = sorted.filter((x) => !groupOf(x));
+  if (rest.length) html += (html ? `<optgroup label="${esc(tr("lib.uncategorized"))}">${rest.map(opt).join("")}</optgroup>` : rest.map(opt).join(""));
+  return html;
+}
+
 function renderSelects() {
   const chars = (state.data.characters || []).filter((c) => state.showArchived || !c.archived);
   $("char-select").innerHTML =
     `<option value="">${tr("builder.selectChar")}</option>` +
-    chars.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}${tr("char.ageParen", { age: esc(c.age ?? 19) })}</option>`).join("");
+    libOptionGroups("characters", chars, (c) => `${esc(c.name)}${tr("char.ageParen", { age: esc(c.age ?? 19) })}`);
   const tpls = (state.data.templates || []).filter((t) => state.showArchived || !t.archived);
   $("tpl-select").innerHTML =
     `<option value="">${tr("builder.selectTpl")}</option>` +
-    tpls.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("");
+    libOptionGroups("templates", tpls, (t) => esc(t.name));
 }
 
 function addTo(which, entry) {
@@ -1447,51 +1461,433 @@ function openCategoryManager() {
   $("cm-close").addEventListener("click", closeModal);
 }
 
-function openTemplateManager() {
-  const rows = (state.data.templates || [])
-    .map((t) => {
-      if (!state.showArchived && t.archived) return "";
-      return `<div class="tpl-row">
-        <header>
-          <strong>${esc(t.name)}</strong>
-          <span class="muted">${esc(t.source || "")}${t.archived ? (" · " + tr("common.archived")) : ""}</span>
-          <button type="button" class="btn" data-apply="${esc(t.id)}">${tr("common.apply")}</button>
-          <button type="button" class="btn" data-edit="${esc(t.id)}">${tr("common.edit")}</button>
-          <button type="button" class="btn danger" data-arc="${esc(t.id)}">${t.archived ? tr("common.unarchive") : tr("common.archive")}</button>
-        </header>
-        <p class="muted">${esc(t.notes || "")}</p>
-        <p class="muted">${tr("tpl.counts", { pos: (t.positive || []).length, neg: (t.negative || []).length })}</p>
-      </div>`;
-    })
-    .join("");
+/* ---------- template / character library (groups, favorites, search, sort) ---------- */
+// Item fields (all optional, older dictionaries simply lack them):
+//   group: string ("" or missing = uncategorized), favorite: boolean, created: date or ISO time.
+// Empty groups are remembered in meta.template_groups / meta.character_groups (ordered name lists).
+const LIB = {
+  templates: { metaKey: "template_groups" },
+  characters: { metaKey: "character_groups" },
+};
+const LIB_ALL = "__all";
+const LIB_FAV = "__fav";
+const LIB_RECENT = "__recent";
+const LIB_NONE = "__none";
+const LIB_NEW_OPT = "__new";
+const LIB_RECENT_N = 20;
+const LIB_PREFS_KEY = "prompt_studio_library";
+
+function nowIso() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  const off = -d.getTimezoneOffset();
+  const sign = off >= 0 ? "+" : "-";
+  const a = Math.abs(off);
+  return `${today()}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${sign}${p(Math.floor(a / 60))}${p(a % 60)}`;
+}
+
+function libPrefs(kind) {
+  if (!state.libPrefs) {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(LIB_PREFS_KEY) || "{}") || {}; } catch (err) { saved = {}; }
+    state.libPrefs = {};
+    Object.keys(LIB).forEach((k) => {
+      const s = saved[k] || {};
+      state.libPrefs[k] = {
+        group: typeof s.group === "string" ? s.group : LIB_ALL,
+        sort: ["new", "updated", "name"].includes(s.sort) ? s.sort : "new",
+        favFirst: s.favFirst !== false,
+        q: "",
+      };
+    });
+  }
+  return state.libPrefs[kind];
+}
+
+function saveLibPrefs() {
+  try {
+    const out = {};
+    Object.keys(state.libPrefs || {}).forEach((k) => {
+      const p = state.libPrefs[k];
+      out[k] = { group: p.group, sort: p.sort, favFirst: p.favFirst };
+    });
+    localStorage.setItem(LIB_PREFS_KEY, JSON.stringify(out));
+  } catch (err) {}
+}
+
+function groupOf(item) {
+  return typeof item.group === "string" ? item.group.trim() : "";
+}
+
+function createdKey(item) {
+  return String(item.created || item.updated || "");
+}
+
+function parseStamp(s) {
+  const str = String(s || "").trim();
+  if (!str) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    const [y, m, d] = str.split("-").map(Number);
+    return new Date(y, m - 1, d);
+  }
+  const t = Date.parse(str.replace(/([+-]\d{2})(\d{2})$/, "$1:$2"));
+  return Number.isNaN(t) ? null : new Date(t);
+}
+
+function shortDate(s) {
+  return String(s || "").slice(0, 10);
+}
+
+function isRecentItem(item) {
+  const d = parseStamp(item.created);
+  if (!d) return false;
+  return Date.now() - d.getTime() < 2 * 24 * 3600 * 1000;
+}
+
+function libItems(kind) {
+  return (state.data && state.data[kind]) || [];
+}
+
+function libVisible(kind) {
+  return libItems(kind).filter((x) => state.showArchived || !x.archived);
+}
+
+function libGroups(kind) {
+  const meta = (state.data && state.data.meta) || {};
+  const listed = Array.isArray(meta[LIB[kind].metaKey]) ? meta[LIB[kind].metaKey] : [];
+  const out = [];
+  const seen = new Set();
+  listed.forEach((g) => {
+    const name = String(g || "").trim();
+    if (name && !seen.has(name)) { seen.add(name); out.push(name); }
+  });
+  const extra = [];
+  libItems(kind).forEach((x) => {
+    const g = groupOf(x);
+    if (g && !seen.has(g)) { seen.add(g); extra.push(g); }
+  });
+  extra.sort((a, b) => a.localeCompare(b, collationLocale(), { numeric: true }));
+  return out.concat(extra);
+}
+
+function rememberGroup(kind, name) {
+  const g = String(name || "").trim();
+  if (!g) return;
+  state.data.meta ||= {};
+  const key = LIB[kind].metaKey;
+  const list = Array.isArray(state.data.meta[key]) ? state.data.meta[key] : [];
+  if (!list.includes(g)) list.push(g);
+  state.data.meta[key] = list;
+}
+
+function setItemGroup(item, name) {
+  const g = String(name || "").trim();
+  if (g) item.group = g;
+  else delete item.group;
+}
+
+function libSorted(kind, items) {
+  const prefs = libPrefs(kind);
+  const index = new Map(libItems(kind).map((x, i) => [x, i]));
+  const byIndexDesc = (a, b) => (index.get(b) ?? 0) - (index.get(a) ?? 0);
+  let cmp;
+  if (prefs.sort === "name") {
+    cmp = (a, b) => String(a.name || "").localeCompare(String(b.name || ""), collationLocale(), { numeric: true });
+  } else if (prefs.sort === "updated") {
+    cmp = (a, b) => String(b.updated || "").localeCompare(String(a.updated || "")) || byIndexDesc(a, b);
+  } else {
+    cmp = (a, b) => createdKey(b).localeCompare(createdKey(a)) || byIndexDesc(a, b);
+  }
+  const list = items.slice().sort(cmp);
+  if (prefs.favFirst) {
+    return list.filter((x) => x.favorite).concat(list.filter((x) => !x.favorite));
+  }
+  return list;
+}
+
+function newestFirst(kind, items) {
+  const index = new Map(libItems(kind).map((x, i) => [x, i]));
+  return items.slice().sort((a, b) => createdKey(b).localeCompare(createdKey(a)) || (index.get(b) ?? 0) - (index.get(a) ?? 0));
+}
+
+function libHay(kind, x) {
+  const parts = [x.name, x.notes, groupOf(x)];
+  if (kind === "characters") parts.push(x.lora_trigger, (x.traits || []).join(" "));
+  return parts.map((s) => String(s || "")).join("\n").toLowerCase();
+}
+
+function libFiltered(kind) {
+  const prefs = libPrefs(kind);
+  let items = libVisible(kind);
+  if (prefs.group === LIB_RECENT) {
+    items = newestFirst(kind, items).slice(0, LIB_RECENT_N);
+  } else if (prefs.group === LIB_FAV) {
+    items = items.filter((x) => x.favorite);
+  } else if (prefs.group === LIB_NONE) {
+    items = items.filter((x) => !groupOf(x));
+  } else if (prefs.group !== LIB_ALL) {
+    items = items.filter((x) => groupOf(x) === prefs.group);
+  }
+  const words = String(prefs.q || "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length) items = items.filter((x) => { const h = libHay(kind, x); return words.every((w) => h.includes(w)); });
+  return prefs.group === LIB_RECENT ? items : libSorted(kind, items);
+}
+
+function libCounts(kind) {
+  const vis = libVisible(kind);
+  const counts = { [LIB_ALL]: vis.length, [LIB_FAV]: 0, [LIB_NONE]: 0, [LIB_RECENT]: Math.min(LIB_RECENT_N, vis.length) };
+  vis.forEach((x) => {
+    if (x.favorite) counts[LIB_FAV] += 1;
+    const g = groupOf(x);
+    if (!g) counts[LIB_NONE] += 1;
+    else counts[g] = (counts[g] || 0) + 1;
+  });
+  return counts;
+}
+
+function libOpenKind() {
+  const m = $("modal");
+  return m && m.classList.contains("modal-lib") && !$("modal-back").classList.contains("hidden") ? m.getAttribute("data-lib") : null;
+}
+
+function openTemplateManager() { openLibrary("templates"); }
+
+function openLibrary(kind) {
+  const prefs = libPrefs(kind);
+  const isTpl = kind === "templates";
   openModal(`
-    <h2>${tr("btn.tpls")}</h2>
-    <p class="helper">${tr("tpl.helper")}</p>
-    ${rows || `<p class="muted">${tr("tpl.none")}</p>`}
+    <h2>${isTpl ? tr("btn.tpls") : tr("btn.chars")}</h2>
+    <p class="helper">${isTpl ? tr("tpl.helper") : tr("char.helper")}</p>
+    <div class="lib-toolbar">
+      <input type="search" id="lib-q" class="lib-search" placeholder="${esc(tr("lib.search"))}" aria-label="${esc(tr("lib.search"))}" value="${esc(prefs.q)}" />
+      <label class="lib-sort"><span>${tr("lib.sortLabel")}</span>
+        <select id="lib-sort">
+          <option value="new">${tr("lib.sortNew")}</option>
+          <option value="updated">${tr("lib.sortUpdated")}</option>
+          <option value="name">${tr("lib.sortName")}</option>
+        </select>
+      </label>
+      <label class="toggle"><input type="checkbox" id="lib-favfirst" ${prefs.favFirst ? "checked" : ""} /> ${tr("lib.favFirst")}</label>
+      <span class="muted lib-count" id="lib-count"></span>
+    </div>
+    <div class="lib-main">
+      <nav class="lib-groups" id="lib-groups" aria-label="${esc(tr("lib.groups"))}"></nav>
+      <div class="lib-list" id="lib-list"></div>
+    </div>
     <div class="modal-actions">
-      <button type="button" class="btn primary" id="tm-new">${tr("tpl.fromBuilder")}</button>
-      <button type="button" class="btn" id="tm-close">${tr("common.close")}</button>
+      <button type="button" class="btn primary" id="lib-new">${isTpl ? tr("tpl.fromBuilder") : tr("char.new")}</button>
+      <button type="button" class="btn" id="lib-close">${tr("common.close")}</button>
     </div>
   `);
-  $("modal").querySelectorAll("[data-apply]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      applyTemplate(btn.getAttribute("data-apply"));
-      closeModal();
+  const modal = $("modal");
+  modal.classList.add("modal-lib");
+  modal.setAttribute("data-lib", kind);
+  $("lib-sort").value = prefs.sort;
+  $("lib-q").addEventListener("input", () => { prefs.q = $("lib-q").value; renderLibrary(kind); });
+  $("lib-sort").addEventListener("change", () => { prefs.sort = $("lib-sort").value; saveLibPrefs(); renderLibrary(kind); });
+  $("lib-favfirst").addEventListener("change", () => { prefs.favFirst = $("lib-favfirst").checked; saveLibPrefs(); renderLibrary(kind); });
+  $("lib-groups").addEventListener("click", (ev) => onLibGroupsClick(kind, ev));
+  $("lib-list").addEventListener("click", (ev) => onLibListClick(kind, ev));
+  $("lib-list").addEventListener("change", (ev) => onLibListChange(kind, ev));
+  $("lib-new").addEventListener("click", () => {
+    const g = realGroup(prefs.group);
+    if (isTpl) saveCurrentAsTemplate(g, true);
+    else editCharacter(newCharacter(g));
+  });
+  $("lib-close").addEventListener("click", closeModal);
+  renderLibrary(kind);
+  try { $("lib-q").focus(); } catch (err) {}
+}
+
+function realGroup(g) {
+  return g && !String(g).startsWith("__") ? g : "";
+}
+
+function renderLibrary(kind) {
+  if (!$("lib-list")) return;
+  const prefs = libPrefs(kind);
+  const groups = libGroups(kind);
+  if (!groups.includes(prefs.group) && ![LIB_ALL, LIB_FAV, LIB_RECENT, LIB_NONE].includes(prefs.group)) prefs.group = LIB_ALL;
+  const counts = libCounts(kind);
+  const row = (key, label, extraCls, editable) => `
+    <div class="lib-group${prefs.group === key ? " active" : ""}${extraCls ? " " + extraCls : ""}">
+      <button type="button" class="lib-group-btn" data-group="${esc(key)}" aria-pressed="${prefs.group === key}">
+        <span class="lib-group-name">${label}</span><span class="lib-group-count">${counts[key] || 0}</span>
+      </button>
+      ${editable ? `<button type="button" class="icon-btn lib-rename" data-rename="${esc(key)}" title="${esc(tr("lib.renameGroup"))}" aria-label="${esc(tr("lib.renameGroup"))}">✎</button>` : ""}
+    </div>`;
+  $("lib-groups").innerHTML =
+    row(LIB_ALL, esc(tr("common.all")), "", false) +
+    row(LIB_RECENT, esc(tr("lib.recent")), "", false) +
+    row(LIB_FAV, "★ " + esc(tr("lib.fav")), "fav", false) +
+    `<div class="lib-group-sep"></div>` +
+    groups.map((g) => row(g, esc(g), "", true)).join("") +
+    row(LIB_NONE, esc(tr("lib.uncategorized")), "none", false) +
+    `<button type="button" class="btn ghost lib-add-group" id="lib-add-group">${tr("lib.newGroup")}</button>`;
+
+  const items = libFiltered(kind);
+  const total = libVisible(kind).length;
+  $("lib-count").textContent = tr("lib.count", { shown: items.length, total });
+  const groupOpts = (cur) =>
+    `<option value="">${esc(tr("lib.uncategorized"))}</option>` +
+    groups.map((g) => `<option value="${esc(g)}"${g === cur ? " selected" : ""}>${esc(g)}</option>`).join("") +
+    `<option value="${LIB_NEW_OPT}">${esc(tr("lib.newGroupOpt"))}</option>`;
+  const isTpl = kind === "templates";
+  $("lib-list").innerHTML = items.length
+    ? items.map((x) => {
+        const g = groupOf(x);
+        const metaBits = [];
+        if (x.created) metaBits.push(esc(tr("lib.created", { date: shortDate(x.created) })));
+        if (x.updated && shortDate(x.updated) !== shortDate(x.created)) metaBits.push(esc(tr("lib.updated", { date: shortDate(x.updated) })));
+        if (isTpl) metaBits.push(esc(tr("tpl.counts", { pos: (x.positive || []).length, neg: (x.negative || []).length })));
+        else metaBits.push(esc(tr("char.age")) + " " + esc(x.age ?? 19));
+        if (x.source) metaBits.push(esc(x.source));
+        if (x.archived) metaBits.push(esc(tr("common.archived")));
+        const extra = isTpl ? "" : `
+          <p class="muted lib-sub">${tr("char.loraLabel")}${esc(x.lora_trigger || tr("common.none"))}</p>
+          <p class="muted lib-sub">${tr("char.traitsLabel")}${esc((x.traits || []).join(", ") || tr("common.none"))}</p>`;
+        const notes = String(x.notes || "");
+        const favLabel = x.favorite ? tr("lib.favOff") : tr("lib.favOn");
+        return `<article class="lib-card${x.favorite ? " is-fav" : ""}${x.archived ? " is-archived" : ""}" data-id="${esc(x.id)}">
+          <header>
+            <button type="button" class="icon-btn star-btn${x.favorite ? " on" : ""}" data-fav="${esc(x.id)}" aria-pressed="${!!x.favorite}" title="${esc(favLabel)}" aria-label="${esc(favLabel)}">${x.favorite ? "★" : "☆"}</button>
+            <strong class="lib-name">${esc(x.name)}</strong>
+            ${isRecentItem(x) ? `<span class="lib-badge-new">${tr("lib.newBadge")}</span>` : ""}
+            <span class="lib-actions">
+              <button type="button" class="btn" data-${isTpl ? "apply" : "ins"}="${esc(x.id)}">${isTpl ? tr("common.apply") : tr("char.insert")}</button>
+              <button type="button" class="btn" data-edit="${esc(x.id)}">${tr("common.edit")}</button>
+              <button type="button" class="btn danger" data-arc="${esc(x.id)}">${x.archived ? tr("common.unarchive") : tr("common.archive")}</button>
+            </span>
+          </header>
+          <div class="lib-meta">
+            <select class="lib-group-sel${g ? "" : " none"}" data-group-for="${esc(x.id)}" aria-label="${esc(tr("field.group"))}" title="${esc(tr("field.group"))}">${groupOpts(g)}</select>
+            <span class="muted">${metaBits.join(" · ")}</span>
+          </div>
+          ${extra}
+          ${notes ? `<p class="lib-desc">${esc(notes)}</p><button type="button" class="lib-more" data-more hidden>${tr("lib.more")}</button>` : ""}
+        </article>`;
+      }).join("")
+    : `<p class="muted lib-empty">${esc(libVisible(kind).length ? tr("lib.empty") : (isTpl ? tr("tpl.none") : tr("char.none")))}</p>`;
+  // show the expand toggle only on descriptions that are actually clamped
+  requestAnimationFrame(() => {
+    document.querySelectorAll("#lib-list .lib-desc").forEach((p) => {
+      const more = p.nextElementSibling;
+      if (more && more.hasAttribute("data-more")) more.hidden = !(p.scrollHeight > p.clientHeight + 2);
     });
   });
-  $("modal").querySelectorAll("[data-arc]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      toggleArchive("templates", btn.getAttribute("data-arc"));
-      openTemplateManager();
-    });
-  });
-  $("modal").querySelectorAll("[data-edit]").forEach((btn) => {
-    const t = (state.data.templates || []).find((x) => x.id === btn.getAttribute("data-edit"));
-    if (!t) return;
-    btn.addEventListener("click", () => editTemplate(t));
-  });
-  $("tm-new").addEventListener("click", saveCurrentAsTemplate);
-  $("tm-close").addEventListener("click", closeModal);
+}
+
+function onLibGroupsClick(kind, ev) {
+  const prefs = libPrefs(kind);
+  const rename = ev.target.closest("[data-rename]");
+  if (rename) {
+    renameGroup(kind, rename.getAttribute("data-rename"));
+    return;
+  }
+  if (ev.target.closest("#lib-add-group")) {
+    const name = askGroupName(kind);
+    if (name) { prefs.group = name; saveLibPrefs(); renderLibrary(kind); }
+    return;
+  }
+  const btn = ev.target.closest("[data-group]");
+  if (!btn) return;
+  prefs.group = btn.getAttribute("data-group");
+  saveLibPrefs();
+  renderLibrary(kind);
+  const list = $("lib-list");
+  if (list) list.scrollTop = 0;
+}
+
+function askGroupName(kind) {
+  const name = window.prompt(tr("lib.promptGroup"));
+  if (name === null) return "";
+  const g = name.trim();
+  if (!g || g.startsWith("__")) return "";
+  rememberGroup(kind, g);
+  scheduleSave();
+  return g;
+}
+
+function renameGroup(kind, from) {
+  const name = window.prompt(tr("lib.promptRename", { name: from }), from);
+  if (name === null) return;
+  const to = name.trim();
+  if (!to || to === from || to.startsWith("__")) return;
+  libItems(kind).forEach((x) => { if (groupOf(x) === from) setItemGroup(x, to); });
+  const key = LIB[kind].metaKey;
+  state.data.meta ||= {};
+  const list = (Array.isArray(state.data.meta[key]) ? state.data.meta[key] : []).map((g) => (g === from ? to : g));
+  state.data.meta[key] = list.filter((g, i) => list.indexOf(g) === i);
+  rememberGroup(kind, to);
+  const prefs = libPrefs(kind);
+  if (prefs.group === from) prefs.group = to;
+  saveLibPrefs();
+  scheduleSave();
+  renderLibrary(kind);
+  renderSelects();
+}
+
+function onLibListClick(kind, ev) {
+  const find = (attr) => {
+    const el = ev.target.closest(`[${attr}]`);
+    return el ? libItems(kind).find((x) => x.id === el.getAttribute(attr)) : null;
+  };
+  const more = ev.target.closest("[data-more]");
+  if (more) {
+    const p = more.previousElementSibling;
+    const open = p.classList.toggle("open");
+    more.textContent = open ? tr("lib.less") : tr("lib.more");
+    return;
+  }
+  let item;
+  if ((item = find("data-fav"))) {
+    if (item.favorite) delete item.favorite;
+    else item.favorite = true;
+    scheduleSave();
+    renderLibrary(kind);
+    renderSelects();
+    return;
+  }
+  if ((item = find("data-apply"))) { applyTemplate(item.id); closeModal(); return; }
+  if ((item = find("data-ins"))) { insertCharacter(item.id); closeModal(); return; }
+  if ((item = find("data-edit"))) { if (kind === "templates") editTemplate(item); else editCharacter(item); return; }
+  if ((item = find("data-arc"))) {
+    toggleArchive(kind, item.id);
+    renderLibrary(kind);
+  }
+}
+
+function onLibListChange(kind, ev) {
+  const sel = ev.target.closest("[data-group-for]");
+  if (!sel) return;
+  const item = libItems(kind).find((x) => x.id === sel.getAttribute("data-group-for"));
+  if (!item) return;
+  let g = sel.value;
+  if (g === LIB_NEW_OPT) {
+    g = askGroupName(kind);
+    if (!g) { renderLibrary(kind); return; }
+  }
+  setItemGroup(item, g);
+  if (g) rememberGroup(kind, g);
+  scheduleSave();
+  renderLibrary(kind);
+  renderSelects();
+}
+
+function groupField(kind, item) {
+  const groups = libGroups(kind);
+  return `
+    <label class="field"><span>${tr("field.group")}</span><input id="f-group" list="f-group-list" value="${esc(groupOf(item))}" placeholder="${esc(tr("lib.uncategorized"))}" />
+      <datalist id="f-group-list">${groups.map((g) => `<option value="${esc(g)}"></option>`).join("")}</datalist></label>
+    <label class="check field-fav"><input type="checkbox" id="f-fav" ${item.favorite ? "checked" : ""} /> ★ ${tr("field.favorite")}</label>`;
+}
+
+function readGroupField(kind, item) {
+  const g = $("f-group") ? $("f-group").value.trim() : groupOf(item);
+  setItemGroup(item, g.startsWith("__") ? "" : g);
+  if (groupOf(item)) rememberGroup(kind, groupOf(item));
+  if ($("f-fav") && $("f-fav").checked) item.favorite = true;
+  else delete item.favorite;
 }
 
 function editTemplate(t) {
@@ -1499,6 +1895,7 @@ function editTemplate(t) {
     <h2>${tr("tpl.edit")}</h2>
     <div class="form-grid">
       <label class="field full"><span>${tr("field.name")}</span><input id="t-name" value="${esc(t.name)}" /></label>
+      ${groupField("templates", t)}
       <label class="field full"><span>${tr("field.notes")}</span><textarea id="t-notes">${esc(t.notes || "")}</textarea></label>
       <label class="field full"><span>${tr("tpl.pos")}</span><textarea id="t-pos">${esc((t.positive || []).join(", "))}</textarea></label>
       <label class="field full"><span>${tr("tpl.neg")}</span><textarea id="t-neg">${esc((t.negative || []).join(", "))}</textarea></label>
@@ -1519,6 +1916,7 @@ function editTemplate(t) {
     t.notes = $("t-notes").value;
     t.positive = split($("t-pos").value);
     t.negative = split($("t-neg").value);
+    readGroupField("templates", t);
     t.updated = today();
     scheduleSave();
     openTemplateManager();
@@ -1526,24 +1924,28 @@ function editTemplate(t) {
   });
 }
 
-function saveCurrentAsTemplate() {
+function saveCurrentAsTemplate(group, fromLibrary) {
   const name = window.prompt(tr("prompt.tplName"));
   if (name === null) return;
   const trimmed = name.trim();
   if (!trimmed) return;
-  state.data.templates.push({
+  const row = {
     id: uid("t_user"),
     name: trimmed,
     positive: state.positive.map((x) => x.tag),
     negative: state.negative.map((x) => x.tag),
     notes: "",
     source: "user",
+    created: nowIso(),
     updated: today(),
     archived: false,
-  });
+  };
+  if (typeof group === "string" && group) { row.group = group; rememberGroup("templates", group); }
+  state.data.templates.push(row);
   scheduleSave();
   renderSelects();
   window.alert(tr("alert.tplSaved"));
+  if (fromLibrary === true) openTemplateManager();
 }
 
 function applyTemplate(id) {
@@ -1559,66 +1961,23 @@ function applyTemplate(id) {
   });
 }
 
-function openCharacterManager() {
-  const rows = (state.data.characters || [])
-    .map((c) => {
-      if (!state.showArchived && c.archived) return "";
-      return `<div class="char-row">
-        <header>
-          <strong>${esc(c.name)}</strong>
-          <span class="muted">${tr("char.age")} ${esc(c.age ?? 19)} · ${esc(c.source || "")}${c.archived ? (" · " + tr("common.archived")) : ""}</span>
-          <button type="button" class="btn" data-ins="${esc(c.id)}">${tr("char.insert")}</button>
-          <button type="button" class="btn" data-edit="${esc(c.id)}">${tr("common.edit")}</button>
-          <button type="button" class="btn danger" data-arc="${esc(c.id)}">${c.archived ? tr("common.unarchive") : tr("common.archive")}</button>
-        </header>
-        <p class="muted">${tr("char.loraLabel")}${esc(c.lora_trigger || tr("common.none"))}</p>
-        <p class="muted">${tr("char.traitsLabel")}${esc((c.traits || []).join(", ") || tr("common.none"))}</p>
-        <p class="muted">${esc(c.notes || "")}</p>
-      </div>`;
-    })
-    .join("");
-  openModal(`
-    <h2>${tr("btn.chars")}</h2>
-    <p class="helper">${tr("char.helper")}</p>
-    ${rows || `<p class="muted">${tr("char.none")}</p>`}
-    <div class="modal-actions">
-      <button type="button" class="btn primary" id="ch-new">${tr("char.new")}</button>
-      <button type="button" class="btn" id="ch-close">${tr("common.close")}</button>
-    </div>
-  `);
-  $("modal").querySelectorAll("[data-ins]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      insertCharacter(btn.getAttribute("data-ins"));
-      closeModal();
-    });
-  });
-  $("modal").querySelectorAll("[data-edit]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const c = (state.data.characters || []).find((x) => x.id === btn.getAttribute("data-edit"));
-      if (c) editCharacter(c);
-    });
-  });
-  $("modal").querySelectorAll("[data-arc]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      toggleArchive("characters", btn.getAttribute("data-arc"));
-      openCharacterManager();
-    });
-  });
-  $("ch-new").addEventListener("click", () =>
-    editCharacter({
-      id: uid("c_user"),
-      name: "",
-      age: 19,
-      lora_trigger: "",
-      traits: ["19-year-old adult woman", "mature body", "adult proportions"],
-      notes: "",
-      source: "user",
-      updated: today(),
-      archived: false,
-      _new: true,
-    })
-  );
-  $("ch-close").addEventListener("click", closeModal);
+function openCharacterManager() { openLibrary("characters"); }
+
+function newCharacter(group) {
+  const c = {
+    id: uid("c_user"),
+    name: "",
+    age: 19,
+    lora_trigger: "",
+    traits: ["19-year-old adult woman", "mature body", "adult proportions"],
+    notes: "",
+    source: "user",
+    updated: today(),
+    archived: false,
+    _new: true,
+  };
+  if (group) c.group = group;
+  return c;
 }
 
 function editCharacter(c) {
@@ -1627,6 +1986,7 @@ function editCharacter(c) {
     <div class="form-grid">
       <label class="field"><span>${tr("field.name")}</span><input id="c-name" value="${esc(c.name)}" /></label>
       <label class="field"><span>${tr("char.age")}</span><input id="c-age" type="number" value="${esc(c.age ?? 19)}" /></label>
+      ${groupField("characters", c)}
       <label class="field full"><span>${tr("char.lora")}</span><input id="c-lora" value="${esc(c.lora_trigger || "")}" /></label>
       <label class="field full"><span>${tr("char.traits")}</span><textarea id="c-traits">${esc((c.traits || []).join(", "))}</textarea></label>
       <label class="field full"><span>${tr("field.remarks")}</span><textarea id="c-notes">${esc(c.notes || "")}</textarea></label>
@@ -1651,10 +2011,12 @@ function editCharacter(c) {
     row.lora_trigger = $("c-lora").value;
     row.traits = split($("c-traits").value);
     row.notes = $("c-notes").value;
+    readGroupField("characters", row);
     row.updated = today();
     delete row._new;
     if (c._new) {
       row.source = "user";
+      row.created = nowIso();
       state.data.characters.push(row);
     }
     scheduleSave();
@@ -1702,6 +2064,8 @@ let modalPrevFocus = null;
 function openModal(html) {
   hideMenus();
   modalPrevFocus = document.activeElement;
+  $("modal").classList.remove("modal-lib");
+  $("modal").removeAttribute("data-lib");
   $("modal").innerHTML = html;
   const modal = $("modal");
   const heading = modal.querySelector("h2");
@@ -1727,6 +2091,8 @@ function openModal(html) {
 
 function closeModal() {
   $("modal-back").classList.add("hidden");
+  $("modal").classList.remove("modal-lib");
+  $("modal").removeAttribute("data-lib");
   $("modal").innerHTML = "";
   const prev = modalPrevFocus;
   modalPrevFocus = null;
@@ -2117,6 +2483,8 @@ async function startLiveReload() {
       if (state._lastRevision && rev !== state._lastRevision) {
         await loadData();
         renderAll();
+        const libKind = libOpenKind();
+        if (libKind) renderLibrary(libKind);
         setStatus("ok", tr("status.synced"));
       }
       state._lastRevision = rev;
