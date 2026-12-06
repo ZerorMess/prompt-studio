@@ -191,7 +191,8 @@ def normalize_document(incoming, old=None) -> dict:
     for item in doc["subcategories"] + doc["entries"] + doc["templates"] + doc["characters"]:
         item.setdefault("archived", False)
         item.setdefault("source", "user")
-    # Library fields (all optional): group (str), favorite (bool), created (date / ISO time).
+    # Library fields (all optional): group (str), favorite (bool), created (date / ISO time), order (number).
+    # Do not invent `order` here: a missing value means “unranked” and Custom sort lists those first.
     # Stamp `created` once: keep the stored value, else the old `updated`, else now for brand-new ids.
     for key in ("templates", "characters"):
         old_map = index_by_id(old.get(key, []))
