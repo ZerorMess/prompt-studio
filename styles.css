@@ -237,6 +237,7 @@ dialog, .modal, .modal-back .modal {
 .builder-tool-row { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; }
 .builder-tool-row select { flex: 1 1 auto; min-width: 0; width: auto; }
 .builder-tool-row .btn { flex: 0 0 auto; white-space: nowrap; }
+.builder-tool-row .icon-btn { flex: 0 0 auto; }
 .builder-clear-row { padding-top: 2px; }
 #btn-clear-all { color: var(--neg); border-color: #6b3d40; background: transparent; }
 #btn-clear-all:hover { border-color: var(--neg); color: var(--neg); background: var(--neg-bg); }
@@ -531,6 +532,7 @@ body.lib-splitting .lib-main { cursor: col-resize; }
   padding: 8px 12px; margin-bottom: 8px;
 }
 .lib-card.is-fav { border-color: var(--gold-dim); }
+.lib-card.is-focused { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold-dim); }
 .lib-card.is-archived { opacity: 0.6; }
 .lib-card header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .lib-name { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }

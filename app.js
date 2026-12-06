@@ -2004,9 +2004,39 @@ function initLibraryDrag(kind) {
   $("lib-groups").addEventListener("pointerdown", (ev) => start("group", ev));
 }
 
-function openTemplateManager() { openLibrary("templates"); }
 
-function openLibrary(kind) {
+function cssEscape(value) {
+  const s = String(value ?? "");
+  if (window.CSS && typeof CSS.escape === "function") return CSS.escape(s);
+    return s.replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
+}
+
+function focusLibraryItem(kind, id) {
+  if (!id || !$("lib-list")) return;
+  const item = libItems(kind).find((x) => x.id === id);
+  if (!item) return;
+  const prefs = libPrefs(kind);
+  prefs.q = "";
+  if ($("lib-q")) $("lib-q").value = "";
+  const g = groupOf(item);
+  prefs.group = g || LIB_NONE;
+  saveLibPrefs();
+  renderLibrary(kind);
+  let card = document.querySelector(`#lib-list .lib-card[data-id="${cssEscape(id)}"]`);
+  if (!card) {
+    prefs.group = LIB_ALL;
+    saveLibPrefs();
+    renderLibrary(kind);
+    card = document.querySelector(`#lib-list .lib-card[data-id="${cssEscape(id)}"]`);
+  }
+  if (!card) return;
+  card.classList.add("is-focused");
+  try { card.scrollIntoView({ block: "center", inline: "nearest" }); } catch (err) { card.scrollIntoView(); }
+}
+
+function openTemplateManager(focusId) { openLibrary("templates", focusId); }
+
+function openLibrary(kind, focusId) {
   const prefs = libPrefs(kind);
   const isTpl = kind === "templates";
   openModal(`
@@ -2059,7 +2089,8 @@ function openLibrary(kind) {
   });
   $("lib-close").addEventListener("click", closeModal);
   renderLibrary(kind);
-  try { $("lib-q").focus(); } catch (err) {}
+  if (focusId) focusLibraryItem(kind, focusId);
+  else try { $("lib-q").focus(); } catch (err) {}
 }
 
 function realGroup(g) {
@@ -2357,7 +2388,7 @@ function applyTemplate(id) {
   });
 }
 
-function openCharacterManager() { openLibrary("characters"); }
+function openCharacterManager(focusId) { openLibrary("characters", focusId); }
 
 function newCharacter(group) {
   const c = {
@@ -2722,6 +2753,8 @@ function bindEvents() {
   $("btn-cats").addEventListener("click", () => { hideMenus(); openCategoryManager(); });
   $("btn-chars").addEventListener("click", () => { hideMenus(); openCharacterManager(); });
   $("btn-tpls").addEventListener("click", () => { hideMenus(); openTemplateManager(); });
+  $("btn-manage-char").addEventListener("click", () => openCharacterManager($("char-select").value));
+  $("btn-manage-tpl").addEventListener("click", () => openTemplateManager($("tpl-select").value));
   $("btn-export").addEventListener("click", async () => {
     hideMenus();
     if (isDesktopBridge()) {
