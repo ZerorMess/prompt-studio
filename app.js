@@ -2428,7 +2428,12 @@ function seqPrefs() {
   if (!state.seqPrefs) {
     let raw = {};
     try { raw = JSON.parse(localStorage.getItem(SEQ_KEY) || "{}") || {}; } catch (err) { raw = {}; }
-    state.seqPrefs = { lastId: typeof raw.lastId === "string" ? raw.lastId : "", autoCopy: !!raw.autoCopy };
+    const split = Number(raw.split);
+    state.seqPrefs = {
+      lastId: typeof raw.lastId === "string" ? raw.lastId : "",
+      autoCopy: !!raw.autoCopy,
+      split: Number.isFinite(split) ? split : 0.34,
+    };
   }
   return state.seqPrefs;
 }
@@ -2629,7 +2634,14 @@ function renderSequencer() {
   $("seq-remove").disabled = !seq;
   $("seq-none").hidden = !!seq;
   $("seq-main").hidden = !seq;
-  if (!seq) return;
+  ["seq-add-tpl", "seq-add-btn", "seq-add-group", "seq-add-group-btn"].forEach((id) => {
+    if ($(id)) $(id).disabled = !seq;
+  });
+  if (!seq) {
+    $("seq-items").innerHTML = "";
+    applySeqSplit();
+    return;
+  }
 
   const total = seq.items.length;
   const cur = seq.current;
@@ -2674,8 +2686,10 @@ function renderSequencer() {
         <button type="button" class="icon-btn lib-drag" data-seq-drag="${i}" title="${esc(tr("lib.dragItem"))}" aria-label="${esc(tr("lib.dragItem"))}">☰</button>
         <input type="checkbox" class="seq-done" data-seq-done="${i}"${it.done ? " checked" : ""} title="${esc(tr("seq.done"))}" aria-label="${esc(tr("seq.done"))}" />
         <span class="seq-idx">${i + 1}</span>
-        <button type="button" class="seq-item-name" data-seq-go="${i}" title="${esc(tr("seq.jump"))}">${esc(t ? t.name : tr("seq.missing"))}</button>
-        ${grp ? `<span class="seq-item-group muted">${esc(grp)}</span>` : ""}
+        <div class="seq-item-main">
+          <button type="button" class="seq-item-name" data-seq-go="${i}" title="${esc(tr("seq.jump"))}">${esc(t ? t.name : tr("seq.missing"))}</button>
+          ${grp ? `<span class="seq-item-group">${esc(grp)}</span>` : ""}
+        </div>
         <button type="button" class="icon-btn lib-move" data-seq-up="${i}" title="${esc(tr("lib.moveUp"))}" aria-label="${esc(tr("lib.moveUp"))}"${i === 0 ? " disabled" : ""}>▲</button>
         <button type="button" class="icon-btn lib-move" data-seq-down="${i}" title="${esc(tr("lib.moveDown"))}" aria-label="${esc(tr("lib.moveDown"))}"${i === total - 1 ? " disabled" : ""}>▼</button>
         <button type="button" class="icon-btn" data-seq-del="${i}" title="${esc(tr("seq.removeItem"))}" aria-label="${esc(tr("seq.removeItem"))}">✕</button>
@@ -2688,52 +2702,139 @@ function renderSequencer() {
     const rr = curRow.getBoundingClientRect();
     if (rr.top < br.top || rr.bottom > br.bottom) curRow.scrollIntoView({ block: "nearest" });
   }
+  applySeqSplit();
+}
+
+const SEQ_SPLIT_MIN = 220;
+const SEQ_SPLIT_MIN_RIGHT = 360;
+
+function seqSplitRatio() {
+  const r = Number(seqPrefs().split);
+  return Number.isFinite(r) ? Math.min(0.55, Math.max(0.18, r)) : 0.34;
+}
+
+function applySeqSplit() {
+  const main = $("seq-layout");
+  const left = $("seq-left");
+  const split = $("seq-split");
+  if (!main || !left || !split) return;
+  const total = main.clientWidth;
+  const raw = Math.round(total * seqSplitRatio());
+  const size = Math.max(SEQ_SPLIT_MIN, Math.min(raw, Math.max(SEQ_SPLIT_MIN, total - SEQ_SPLIT_MIN_RIGHT)));
+  left.style.flexBasis = size + "px";
+  left.style.width = size + "px";
+  split.setAttribute("aria-valuenow", String(Math.round((size / Math.max(total, 1)) * 100)));
+  split.setAttribute("aria-valuemin", "18");
+  split.setAttribute("aria-valuemax", "55");
+}
+
+function initSeqSplit() {
+  const split = $("seq-split");
+  const main = $("seq-layout");
+  if (!split || !main) return;
+  applySeqSplit();
+  const onMove = (ev) => {
+    const pt = ev.touches && ev.touches[0] ? ev.touches[0] : ev;
+    const r = main.getBoundingClientRect();
+    seqPrefs().split = Math.min(0.55, Math.max(0.18, (pt.clientX - r.left) / Math.max(r.width, 1)));
+    applySeqSplit();
+  };
+  const onUp = () => {
+    document.body.classList.remove("seq-splitting");
+    document.removeEventListener("pointermove", onMove, true);
+    document.removeEventListener("pointerup", onUp, true);
+    document.removeEventListener("pointercancel", onUp, true);
+    saveSeqPrefs();
+  };
+  split.addEventListener("pointerdown", (ev) => {
+    if (ev.button != null && ev.button !== 0) return;
+    ev.preventDefault();
+    document.body.classList.add("seq-splitting");
+    document.addEventListener("pointermove", onMove, true);
+    document.addEventListener("pointerup", onUp, true);
+    document.addEventListener("pointercancel", onUp, true);
+  });
+  split.addEventListener("keydown", (ev) => {
+    const step = ev.shiftKey ? 0.05 : 0.02;
+    let r = seqSplitRatio();
+    if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") r -= step;
+    else if (ev.key === "ArrowRight" || ev.key === "ArrowDown") r += step;
+    else return;
+    ev.preventDefault();
+    seqPrefs().split = Math.min(0.55, Math.max(0.18, r));
+    applySeqSplit();
+    saveSeqPrefs();
+  });
+}
+
+function seqCopyIcon(id, kind, labelKey) {
+  const cls = kind === "neg" ? "icon-btn neg copy-btn" : "icon-btn pos copy-btn";
+  return `<button type="button" class="${cls}" id="${id}" title="${esc(tr(labelKey))}" aria-label="${esc(tr(labelKey))}">
+    <svg class="icon-clipboard" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="4.5" y="3.5" width="8" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="6" y="1.5" width="5" height="3" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+    <svg class="icon-check" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>`;
 }
 
 function openSequencer() {
   if (!state.data) return;
   openModal(`
     <h2>${tr("btn.seq")}</h2>
-    <p class="helper">${tr("seq.helper")}</p>
-    <p class="helper">${tr("seq.shortcuts")}</p>
-    <div class="seq-top">
-      <select id="seq-select" aria-label="${esc(tr("btn.seq"))}"></select>
-      <button type="button" class="btn" id="seq-new">${tr("seq.new")}</button>
-      <button type="button" class="btn" id="seq-rename">${tr("common.rename")}</button>
-      <button type="button" class="btn danger" id="seq-remove">${tr("seq.remove")}</button>
-    </div>
-    <p class="muted seq-none" id="seq-none" hidden>${tr("seq.none")}</p>
-    <div class="seq-main" id="seq-main">
-      <div class="seq-player">
-        <div class="seq-nav">
-          <button type="button" class="btn" id="seq-prev">◀ ${tr("seq.prev")}</button>
-          <div class="seq-pos">
-            <span class="seq-count" id="seq-count"></span>
-            <strong class="seq-name" id="seq-name"></strong>
+    <p class="helper seq-helper">${tr("seq.helper")} ${tr("seq.shortcuts")}</p>
+    <div class="seq-layout" id="seq-layout">
+      <div class="seq-left" id="seq-left">
+        <div class="seq-add">
+          <select id="seq-add-tpl" aria-label="${esc(tr("seq.addTpl"))}"></select>
+          <button type="button" class="btn" id="seq-add-btn">${tr("seq.addTpl")}</button>
+        </div>
+        <div class="seq-add">
+          <select id="seq-add-group" aria-label="${esc(tr("seq.addGroup"))}"></select>
+          <button type="button" class="btn" id="seq-add-group-btn">${tr("seq.addGroup")}</button>
+        </div>
+        <div class="seq-items" id="seq-items"></div>
+      </div>
+      <div class="lib-split seq-split" id="seq-split" role="separator" aria-orientation="vertical" aria-label="${esc(tr("lib.split"))}" tabindex="0"></div>
+      <div class="seq-right" id="seq-right">
+        <div class="seq-top">
+          <select id="seq-select" aria-label="${esc(tr("btn.seq"))}"></select>
+          <button type="button" class="btn" id="seq-new">${tr("seq.new")}</button>
+          <button type="button" class="btn" id="seq-rename">${tr("common.rename")}</button>
+          <button type="button" class="btn danger" id="seq-remove">${tr("seq.remove")}</button>
+        </div>
+        <p class="muted seq-none" id="seq-none" hidden>${tr("seq.none")}</p>
+        <div class="seq-main" id="seq-main">
+          <div class="seq-player">
+            <div class="seq-nav">
+              <button type="button" class="btn" id="seq-prev">◀ ${tr("seq.prev")}</button>
+              <div class="seq-pos">
+                <span class="seq-count" id="seq-count"></span>
+                <strong class="seq-name" id="seq-name"></strong>
+              </div>
+              <button type="button" class="btn primary" id="seq-next">${tr("seq.next")} ▶</button>
+            </div>
+            <p class="seq-notes" id="seq-notes" hidden></p>
+            <div class="seq-tools">
+              <button type="button" class="btn ghost" id="seq-reload">${tr("seq.reload")}</button>
+              <label class="toggle"><input type="checkbox" id="seq-autocopy" /> ${tr("seq.autoCopy")}</label>
+            </div>
+            <div class="seq-views">
+              <div class="seq-view seq-view-pos">
+                <header>
+                  <h3 style="color: var(--pos)">${tr("builder.pos")}</h3>
+                  ${seqCopyIcon("seq-copy-pos", "pos", "btn.copyPos")}
+                </header>
+                <textarea id="seq-pos-view" readonly aria-label="${esc(tr("builder.posPreview"))}" title="${esc(tr("builder.posPreview"))}"></textarea>
+              </div>
+              <div class="seq-view seq-view-neg">
+                <header>
+                  <h3 style="color: var(--neg)">${tr("builder.neg")}</h3>
+                  ${seqCopyIcon("seq-copy-neg", "neg", "btn.copyNeg")}
+                </header>
+                <textarea id="seq-neg-view" readonly aria-label="${esc(tr("builder.negPreview"))}" title="${esc(tr("builder.negPreview"))}"></textarea>
+              </div>
+            </div>
           </div>
-          <button type="button" class="btn primary" id="seq-next">${tr("seq.next")} ▶</button>
-        </div>
-        <p class="seq-notes" id="seq-notes" hidden></p>
-        <div class="seq-copy">
-          <button type="button" class="btn pos" id="seq-copy-pos">${tr("btn.copyPos")}</button>
-          <button type="button" class="btn neg" id="seq-copy-neg">${tr("btn.copyNeg")}</button>
-          <button type="button" class="btn ghost" id="seq-reload">${tr("seq.reload")}</button>
-          <label class="toggle"><input type="checkbox" id="seq-autocopy" /> ${tr("seq.autoCopy")}</label>
-        </div>
-        <div class="seq-views">
-          <textarea id="seq-pos-view" rows="3" readonly aria-label="${esc(tr("builder.posPreview"))}" title="${esc(tr("builder.posPreview"))}"></textarea>
-          <textarea id="seq-neg-view" rows="2" readonly aria-label="${esc(tr("builder.negPreview"))}" title="${esc(tr("builder.negPreview"))}"></textarea>
         </div>
       </div>
-      <div class="seq-add">
-        <select id="seq-add-tpl" aria-label="${esc(tr("seq.addTpl"))}"></select>
-        <button type="button" class="btn" id="seq-add-btn">${tr("seq.addTpl")}</button>
-      </div>
-      <div class="seq-add">
-        <select id="seq-add-group" aria-label="${esc(tr("seq.addGroup"))}"></select>
-        <button type="button" class="btn" id="seq-add-group-btn">${tr("seq.addGroup")}</button>
-      </div>
-      <div class="seq-items" id="seq-items"></div>
     </div>
     <div class="modal-actions">
       <button type="button" class="btn primary" id="seq-close">${tr("common.close")}</button>
@@ -2840,6 +2941,7 @@ function openSequencer() {
     document.addEventListener("pointerup", onSeqDragUp, true);
     document.addEventListener("pointercancel", onSeqDragUp, true);
   });
+  initSeqSplit();
   renderSequencer();
   const next = $("seq-next");
   if (next && !next.disabled) next.focus();
