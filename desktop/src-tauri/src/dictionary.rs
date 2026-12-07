@@ -14,12 +14,13 @@ fn lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 
-const COLLECTIONS: [&str; 5] = [
+const COLLECTIONS: [&str; 6] = [
     "categories",
     "subcategories",
     "entries",
     "templates",
     "characters",
+    "sequences",
 ];
 
 fn prefixes(key: &str) -> &'static str {
@@ -29,6 +30,7 @@ fn prefixes(key: &str) -> &'static str {
         "entries" => "e_user",
         "templates" => "t_user",
         "characters" => "c_user",
+        "sequences" => "seq_user",
         _ => "item",
     }
 }
@@ -271,6 +273,14 @@ fn normalize_document(incoming: Value, old: Option<Value>) -> Result<Value, Stri
 
     let old_obj = old.and_then(|v| v.as_object().cloned());
 
+    // Sequencer data: a client that predates it (or a partial POST) may omit the key entirely.
+    // Keep the stored sequences untouched in that case instead of archiving them.
+    if !doc.contains_key("sequences") {
+        if let Some(prev) = old_obj.as_ref().and_then(|o| o.get("sequences")) {
+            doc.insert("sequences".into(), prev.clone());
+        }
+    }
+
     for key in COLLECTIONS {
         let incoming_list = as_object_list(doc.get(key))?;
         let old_list = match old_obj.as_ref() {
@@ -329,7 +339,7 @@ fn normalize_document(incoming: Value, old: Option<Value>) -> Result<Value, Stri
         }
     }
 
-    for key in ["subcategories", "entries", "templates", "characters"] {
+    for key in ["subcategories", "entries", "templates", "characters", "sequences"] {
         if let Some(Value::Array(items)) = doc.get_mut(key) {
             for item in items {
                 if let Value::Object(m) = item {
@@ -344,7 +354,7 @@ fn normalize_document(incoming: Value, old: Option<Value>) -> Result<Value, Stri
     // Library fields (all optional): group (string), favorite (bool), created (date / ISO time), order (number).
     // Do not invent `order` here: a missing value means “unranked” and Custom sort lists those first.
     // Stamp `created` once: keep the stored value, else the old `updated`, else now for brand-new ids.
-    for key in ["templates", "characters"] {
+    for key in ["templates", "characters", "sequences"] {
         let old_list = match old_obj.as_ref() {
             Some(o) => as_object_list(o.get(key))?,
             None => Vec::new(),
@@ -370,6 +380,19 @@ fn normalize_document(incoming: Value, old: Option<Value>) -> Result<Value, Stri
                         None => non_empty(m.get("updated")),
                     };
                     m.insert("created".into(), Value::String(stamp.unwrap_or_else(today)));
+                }
+            }
+        }
+    }
+
+    // Sequences: ordered template ids. `current` is optional (missing = not started).
+    if let Some(Value::Array(seqs)) = doc.get_mut("sequences") {
+        for s in seqs {
+            if let Value::Object(m) = s {
+                m.entry("name".to_string())
+                    .or_insert_with(|| Value::String(String::new()));
+                if !matches!(m.get("items"), Some(Value::Array(_))) {
+                    m.insert("items".into(), json!([]));
                 }
             }
         }
