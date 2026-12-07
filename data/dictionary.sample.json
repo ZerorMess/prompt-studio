@@ -2337,5 +2337,25 @@
       "archived": false
     }
   ],
-  "characters": []
+  "characters": [],
+  "sequences": [
+    {
+      "id": "seq_sample_basic",
+      "name": "Example sequence",
+      "items": [
+        {
+          "templateId": "t_quality_start"
+        },
+        {
+          "templateId": "t_base_negative"
+        },
+        {
+          "templateId": "t_anim_motion"
+        }
+      ],
+      "created": "2026-12-07",
+      "source": "seed",
+      "archived": false
+    }
+  ]
 }

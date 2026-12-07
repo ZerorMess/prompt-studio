@@ -356,6 +356,16 @@ function normalizeData(data) {
   data.entries ||= [];
   data.templates ||= [];
   data.characters ||= [];
+  data.sequences ||= [];
+  data.sequences.forEach((seq) => {
+    const raw = Array.isArray(seq.items) ? seq.items : [];
+    seq.items = raw
+      .map((it) => (typeof it === "string" ? { templateId: it } : it))
+      .filter((it) => it && typeof it === "object" && it.templateId);
+    const c = Number(seq.current);
+    // current = index of the item last loaded into the builder; -1 = not started yet.
+    seq.current = Number.isInteger(c) ? Math.min(Math.max(c, -1), seq.items.length - 1) : -1;
+  });
   return data;
 }
 
@@ -561,11 +571,11 @@ async function loadData() {
   throw lastErr || new Error(tr("err.loadFailed"));
 }
 
-function scheduleSave() {
+function scheduleSave(delay) {
   state.saveState = "dirty";
   setStatus("busy", tr("status.unsaved"));
   clearTimeout(state.saveTimer);
-  state.saveTimer = setTimeout(saveNow, 400);
+  state.saveTimer = setTimeout(saveNow, Number.isFinite(delay) ? delay : 400);
 }
 
 async function saveNow() {
@@ -2409,6 +2419,534 @@ function applyTemplate(id) {
   if (changed) armPromptUndo(snap, tr("status.appliedTpl"));
 }
 
+/* ---------- sequencer ---------- */
+const SEQ_KEY = "prompt_studio_sequencer";
+const SEQ_SAVE_DELAY = 1200;
+let seqDrag = null;
+
+function seqPrefs() {
+  if (!state.seqPrefs) {
+    let raw = {};
+    try { raw = JSON.parse(localStorage.getItem(SEQ_KEY) || "{}") || {}; } catch (err) { raw = {}; }
+    const split = Number(raw.split);
+    state.seqPrefs = {
+      lastId: typeof raw.lastId === "string" ? raw.lastId : "",
+      autoCopy: !!raw.autoCopy,
+      split: Number.isFinite(split) ? split : 0.34,
+    };
+  }
+  return state.seqPrefs;
+}
+
+function saveSeqPrefs() {
+  try { localStorage.setItem(SEQ_KEY, JSON.stringify(seqPrefs())); } catch (err) {}
+}
+
+function seqAll() {
+  return ((state.data && state.data.sequences) || []).filter((s) => !s.archived);
+}
+
+function seqActive() {
+  const list = seqAll();
+  const id = seqPrefs().lastId;
+  return list.find((s) => s.id === id) || list[0] || null;
+}
+
+function seqTemplateOf(item) {
+  return (state.data.templates || []).find((t) => t.id === item.templateId) || null;
+}
+
+function seqOpen() {
+  const m = $("modal");
+  return !!m && m.classList.contains("modal-seq") && !$("modal-back").classList.contains("hidden");
+}
+
+/* Same result as Apply template in overwrite mode, but both lists are always cleared first. */
+function loadTemplateIntoComposer(t) {
+  const pos = (t.positive || []).map((tag) => String(tag || "").trim()).filter(Boolean);
+  const neg = (t.negative || []).map((tag) => String(tag || "").trim()).filter(Boolean);
+  const snap = {
+    positive: clonePromptList(state.positive),
+    negative: clonePromptList(state.negative),
+  };
+  beginPromptUndoHold();
+  try {
+    state.positive = [];
+    state.negative = [];
+    pos.forEach((tag) => {
+      addTo("positive", entryByTag(tag) || { tag, weight_hint: null }, { silent: true });
+    });
+    neg.forEach((tag) => {
+      addTo("negative", entryByTag(tag) || { tag, weight_hint: null }, { silent: true });
+    });
+  } finally {
+    endPromptUndoHold();
+  }
+  renderBuilder();
+  const same = JSON.stringify(clonePromptList(state.positive)) === JSON.stringify(snap.positive)
+    && JSON.stringify(clonePromptList(state.negative)) === JSON.stringify(snap.negative);
+  if (!same && (snap.positive.length || snap.negative.length)) armPromptUndo(snap, "");
+}
+
+function seqTarget(seq, dir) {
+  if (!seq || !seq.items.length) return -1;
+  if (seq.current < 0 && dir < 0) return -1;
+  let next = seq.current + dir;
+  while (next >= 0 && next < seq.items.length && !seqTemplateOf(seq.items[next])) next += dir;
+  return next >= 0 && next < seq.items.length ? next : -1;
+}
+
+function seqStep(dir) {
+  const seq = seqActive();
+  const next = seqTarget(seq, dir);
+  if (next >= 0) seqGo(seq, next);
+}
+
+function seqGo(seq, index) {
+  const item = seq.items[index];
+  const t = item && seqTemplateOf(item);
+  if (!t) return;
+  seq.current = index;
+  loadTemplateIntoComposer(t);
+  scheduleSave(SEQ_SAVE_DELAY);
+  setStatus("ok", tr("status.seqAt", { n: index + 1, total: seq.items.length, name: t.name }));
+  renderSequencer();
+  if (seqPrefs().autoCopy && state.positive.length) copyText(formatPrompt(state.positive), $("seq-copy-pos"));
+}
+
+function seqMove(from, to, focusSel) {
+  const seq = seqActive();
+  if (!seq || from === to || to < 0 || to >= seq.items.length || from < 0 || from >= seq.items.length) return;
+  const cur = seq.items[seq.current];
+  const [it] = seq.items.splice(from, 1);
+  seq.items.splice(to, 0, it);
+  seq.current = cur ? seq.items.indexOf(cur) : -1;
+  scheduleSave();
+  renderSequencer();
+  if (focusSel) {
+    const el = document.querySelector(focusSel.replace("%i", String(to)));
+    if (el) el.focus();
+  }
+}
+
+function seqRemoveAt(i) {
+  const seq = seqActive();
+  if (!seq || i < 0 || i >= seq.items.length) return;
+  const cur = seq.items[seq.current];
+  const removed = seq.items[i];
+  seq.items.splice(i, 1);
+  // Removing the current item keeps the position just before it, so Next lands on what took its place.
+  seq.current = cur === removed ? i - 1 : (cur ? seq.items.indexOf(cur) : -1);
+  scheduleSave();
+  renderSequencer();
+}
+
+function seqAddTemplate(templateId) {
+  const seq = seqActive();
+  if (!seq || !templateId) return;
+  seq.items.push({ templateId });
+  scheduleSave();
+  renderSequencer();
+  const box = $("seq-items");
+  if (box) box.scrollTop = box.scrollHeight;
+}
+
+function seqAddGroup(groupKey) {
+  const seq = seqActive();
+  if (!seq || !groupKey) return;
+  const all = (state.data.templates || []).filter((t) => !t.archived);
+  const rows = groupKey === LIB_NONE ? all.filter((t) => !groupOf(t)) : all.filter((t) => groupOf(t) === groupKey);
+  const have = new Set(seq.items.map((it) => it.templateId));
+  const add = libSorted("templates", rows).filter((t) => !have.has(t.id));
+  if (!add.length) {
+    setStatus("ok", tr("status.seqAddedNone"));
+    return;
+  }
+  add.forEach((t) => seq.items.push({ templateId: t.id }));
+  scheduleSave();
+  renderSequencer();
+  setStatus("ok", tr("status.seqAdded", { n: add.length }));
+}
+
+function seqDefaultName() {
+  return tr("seq.defaultName", { n: ((state.data && state.data.sequences) || []).length + 1 });
+}
+
+function seqClearDropMarks() {
+  document.querySelectorAll(".seq-item.drop-before, .seq-item.drop-after").forEach((el) => {
+    el.classList.remove("drop-before", "drop-after");
+  });
+}
+
+function seqDropIndex(y) {
+  const rows = Array.from(document.querySelectorAll("#seq-items .seq-item"));
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i].getBoundingClientRect();
+    if (y < r.top + r.height / 2) return i;
+  }
+  return rows.length;
+}
+
+function onSeqDragMove(ev) {
+  if (!seqDrag) return;
+  if (!seqDrag.moved) {
+    if (Math.abs(ev.clientY - seqDrag.startY) < 4) return;
+    seqDrag.moved = true;
+    document.body.classList.add("lib-dragging");
+    const src = document.querySelector(`#seq-items .seq-item[data-i="${seqDrag.from}"]`);
+    if (src) src.classList.add("is-dragging");
+  }
+  ev.preventDefault();
+  const rows = Array.from(document.querySelectorAll("#seq-items .seq-item"));
+  if (!rows.length) return;
+  const idx = seqDropIndex(ev.clientY);
+  seqDrag.to = idx;
+  seqClearDropMarks();
+  if (idx < rows.length) rows[idx].classList.add("drop-before");
+  else rows[rows.length - 1].classList.add("drop-after");
+}
+
+function onSeqDragUp() {
+  document.removeEventListener("pointermove", onSeqDragMove, true);
+  document.removeEventListener("pointerup", onSeqDragUp, true);
+  document.removeEventListener("pointercancel", onSeqDragUp, true);
+  document.body.classList.remove("lib-dragging");
+  seqClearDropMarks();
+  const d = seqDrag;
+  seqDrag = null;
+  document.querySelectorAll(".seq-item.is-dragging").forEach((el) => el.classList.remove("is-dragging"));
+  if (!d || !d.moved || d.to == null) return;
+  let to = d.to;
+  if (to > d.from) to -= 1;
+  seqMove(d.from, to);
+}
+
+function renderSequencer() {
+  if (!seqOpen()) return;
+  const list = seqAll();
+  const seq = seqActive();
+  if (seq) seqPrefs().lastId = seq.id;
+  $("seq-select").innerHTML = list
+    .map((s, i) => `<option value="${esc(s.id)}"${seq && s.id === seq.id ? " selected" : ""}>${esc(s.name || tr("seq.defaultName", { n: i + 1 }))} (${s.items.length})</option>`)
+    .join("");
+  $("seq-select").disabled = !list.length;
+  $("seq-rename").disabled = !seq;
+  $("seq-remove").disabled = !seq;
+  $("seq-none").hidden = !!seq;
+  $("seq-main").hidden = !seq;
+  ["seq-add-tpl", "seq-add-btn", "seq-add-group", "seq-add-group-btn"].forEach((id) => {
+    if ($(id)) $(id).disabled = !seq;
+  });
+  if (!seq) {
+    $("seq-items").innerHTML = "";
+    applySeqSplit();
+    return;
+  }
+
+  const total = seq.items.length;
+  const cur = seq.current;
+  const curItem = cur >= 0 ? seq.items[cur] : null;
+  const tpl = curItem ? seqTemplateOf(curItem) : null;
+  $("seq-count").textContent = cur >= 0 ? tr("seq.count", { n: cur + 1, total }) : tr("seq.countNone", { total });
+  $("seq-name").textContent = curItem ? (tpl ? tpl.name : tr("seq.missing")) : "";
+  $("seq-notes").textContent = tpl && tpl.notes ? tpl.notes : "";
+  $("seq-notes").hidden = !(tpl && tpl.notes);
+  $("seq-prev").disabled = seqTarget(seq, -1) < 0;
+  $("seq-next").disabled = seqTarget(seq, 1) < 0;
+  $("seq-reload").disabled = !tpl;
+  $("seq-pos-view").value = formatPrompt(state.positive);
+  $("seq-neg-view").value = formatPrompt(state.negative);
+  $("seq-copy-pos").disabled = !state.positive.length;
+  $("seq-copy-neg").disabled = !state.negative.length;
+  $("seq-autocopy").checked = !!seqPrefs().autoCopy;
+
+  const tplSel = $("seq-add-tpl");
+  const keepTpl = tplSel.value;
+  const tpls = (state.data.templates || []).filter((x) => !x.archived);
+  tplSel.innerHTML = `<option value="">${tr("builder.selectTpl")}</option>` + libOptionGroups("templates", tpls, (x) => esc(x.name));
+  tplSel.value = keepTpl;
+  if (tplSel.value !== keepTpl) tplSel.value = "";
+
+  const grpSel = $("seq-add-group");
+  const keepGrp = grpSel.value;
+  const groups = libGroups("templates").filter((g) => tpls.some((x) => groupOf(x) === g));
+  grpSel.innerHTML = `<option value="">${tr("seq.groupPlaceholder")}</option>`
+    + groups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join("")
+    + (tpls.some((x) => !groupOf(x)) ? `<option value="${LIB_NONE}">${esc(tr("lib.uncategorized"))}</option>` : "");
+  grpSel.value = keepGrp;
+  if (grpSel.value !== keepGrp) grpSel.value = "";
+
+  const box = $("seq-items");
+  box.innerHTML = total
+    ? seq.items.map((it, i) => {
+      const t = seqTemplateOf(it);
+      const cls = ["seq-item", i === cur ? "is-current" : "", it.done ? "is-done" : "", t ? "" : "is-missing"].filter(Boolean).join(" ");
+      const grp = t ? groupOf(t) : "";
+      return `<div class="${cls}" data-i="${i}">
+        <button type="button" class="icon-btn lib-drag" data-seq-drag="${i}" title="${esc(tr("lib.dragItem"))}" aria-label="${esc(tr("lib.dragItem"))}">☰</button>
+        <input type="checkbox" class="seq-done" data-seq-done="${i}"${it.done ? " checked" : ""} title="${esc(tr("seq.done"))}" aria-label="${esc(tr("seq.done"))}" />
+        <span class="seq-idx">${i + 1}</span>
+        <div class="seq-item-main">
+          <button type="button" class="seq-item-name" data-seq-go="${i}" title="${esc(tr("seq.jump"))}">${esc(t ? t.name : tr("seq.missing"))}</button>
+          ${grp ? `<span class="seq-item-group">${esc(grp)}</span>` : ""}
+        </div>
+        <button type="button" class="icon-btn lib-move" data-seq-up="${i}" title="${esc(tr("lib.moveUp"))}" aria-label="${esc(tr("lib.moveUp"))}"${i === 0 ? " disabled" : ""}>▲</button>
+        <button type="button" class="icon-btn lib-move" data-seq-down="${i}" title="${esc(tr("lib.moveDown"))}" aria-label="${esc(tr("lib.moveDown"))}"${i === total - 1 ? " disabled" : ""}>▼</button>
+        <button type="button" class="icon-btn" data-seq-del="${i}" title="${esc(tr("seq.removeItem"))}" aria-label="${esc(tr("seq.removeItem"))}">✕</button>
+      </div>`;
+    }).join("")
+    : `<p class="muted">${esc(tr("seq.empty"))}</p>`;
+  const curRow = box.querySelector(".seq-item.is-current");
+  if (curRow) {
+    const br = box.getBoundingClientRect();
+    const rr = curRow.getBoundingClientRect();
+    if (rr.top < br.top || rr.bottom > br.bottom) curRow.scrollIntoView({ block: "nearest" });
+  }
+  applySeqSplit();
+}
+
+const SEQ_SPLIT_MIN = 220;
+const SEQ_SPLIT_MIN_RIGHT = 360;
+
+function seqSplitRatio() {
+  const r = Number(seqPrefs().split);
+  return Number.isFinite(r) ? Math.min(0.55, Math.max(0.18, r)) : 0.34;
+}
+
+function applySeqSplit() {
+  const main = $("seq-layout");
+  const left = $("seq-left");
+  const split = $("seq-split");
+  if (!main || !left || !split) return;
+  const total = main.clientWidth;
+  const raw = Math.round(total * seqSplitRatio());
+  const size = Math.max(SEQ_SPLIT_MIN, Math.min(raw, Math.max(SEQ_SPLIT_MIN, total - SEQ_SPLIT_MIN_RIGHT)));
+  left.style.flexBasis = size + "px";
+  left.style.width = size + "px";
+  split.setAttribute("aria-valuenow", String(Math.round((size / Math.max(total, 1)) * 100)));
+  split.setAttribute("aria-valuemin", "18");
+  split.setAttribute("aria-valuemax", "55");
+}
+
+function initSeqSplit() {
+  const split = $("seq-split");
+  const main = $("seq-layout");
+  if (!split || !main) return;
+  applySeqSplit();
+  const onMove = (ev) => {
+    const pt = ev.touches && ev.touches[0] ? ev.touches[0] : ev;
+    const r = main.getBoundingClientRect();
+    seqPrefs().split = Math.min(0.55, Math.max(0.18, (pt.clientX - r.left) / Math.max(r.width, 1)));
+    applySeqSplit();
+  };
+  const onUp = () => {
+    document.body.classList.remove("seq-splitting");
+    document.removeEventListener("pointermove", onMove, true);
+    document.removeEventListener("pointerup", onUp, true);
+    document.removeEventListener("pointercancel", onUp, true);
+    saveSeqPrefs();
+  };
+  split.addEventListener("pointerdown", (ev) => {
+    if (ev.button != null && ev.button !== 0) return;
+    ev.preventDefault();
+    document.body.classList.add("seq-splitting");
+    document.addEventListener("pointermove", onMove, true);
+    document.addEventListener("pointerup", onUp, true);
+    document.addEventListener("pointercancel", onUp, true);
+  });
+  split.addEventListener("keydown", (ev) => {
+    const step = ev.shiftKey ? 0.05 : 0.02;
+    let r = seqSplitRatio();
+    if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") r -= step;
+    else if (ev.key === "ArrowRight" || ev.key === "ArrowDown") r += step;
+    else return;
+    ev.preventDefault();
+    seqPrefs().split = Math.min(0.55, Math.max(0.18, r));
+    applySeqSplit();
+    saveSeqPrefs();
+  });
+}
+
+function seqCopyIcon(id, kind, labelKey) {
+  const cls = kind === "neg" ? "icon-btn neg copy-btn" : "icon-btn pos copy-btn";
+  return `<button type="button" class="${cls}" id="${id}" title="${esc(tr(labelKey))}" aria-label="${esc(tr(labelKey))}">
+    <svg class="icon-clipboard" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="4.5" y="3.5" width="8" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="6" y="1.5" width="5" height="3" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+    <svg class="icon-check" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>`;
+}
+
+function openSequencer() {
+  if (!state.data) return;
+  openModal(`
+    <h2>${tr("btn.seq")}</h2>
+    <p class="helper seq-helper">${tr("seq.helper")} ${tr("seq.shortcuts")}</p>
+    <div class="seq-layout" id="seq-layout">
+      <div class="seq-left" id="seq-left">
+        <div class="seq-add">
+          <select id="seq-add-tpl" aria-label="${esc(tr("seq.addTpl"))}"></select>
+          <button type="button" class="btn" id="seq-add-btn">${tr("seq.addTpl")}</button>
+        </div>
+        <div class="seq-add">
+          <select id="seq-add-group" aria-label="${esc(tr("seq.addGroup"))}"></select>
+          <button type="button" class="btn" id="seq-add-group-btn">${tr("seq.addGroup")}</button>
+        </div>
+        <div class="seq-items" id="seq-items"></div>
+      </div>
+      <div class="lib-split seq-split" id="seq-split" role="separator" aria-orientation="vertical" aria-label="${esc(tr("lib.split"))}" tabindex="0"></div>
+      <div class="seq-right" id="seq-right">
+        <div class="seq-top">
+          <select id="seq-select" aria-label="${esc(tr("btn.seq"))}"></select>
+          <button type="button" class="btn" id="seq-new">${tr("seq.new")}</button>
+          <button type="button" class="btn" id="seq-rename">${tr("common.rename")}</button>
+          <button type="button" class="btn danger" id="seq-remove">${tr("seq.remove")}</button>
+        </div>
+        <p class="muted seq-none" id="seq-none" hidden>${tr("seq.none")}</p>
+        <div class="seq-main" id="seq-main">
+          <div class="seq-player">
+            <div class="seq-nav">
+              <button type="button" class="btn" id="seq-prev">◀ ${tr("seq.prev")}</button>
+              <div class="seq-pos">
+                <span class="seq-count" id="seq-count"></span>
+                <strong class="seq-name" id="seq-name"></strong>
+              </div>
+              <button type="button" class="btn primary" id="seq-next">${tr("seq.next")} ▶</button>
+            </div>
+            <p class="seq-notes" id="seq-notes" hidden></p>
+            <div class="seq-tools">
+              <button type="button" class="btn ghost" id="seq-reload">${tr("seq.reload")}</button>
+              <label class="toggle"><input type="checkbox" id="seq-autocopy" /> ${tr("seq.autoCopy")}</label>
+            </div>
+            <div class="seq-views">
+              <div class="seq-view seq-view-pos">
+                <header>
+                  <h3 style="color: var(--pos)">${tr("builder.pos")}</h3>
+                  ${seqCopyIcon("seq-copy-pos", "pos", "btn.copyPos")}
+                </header>
+                <textarea id="seq-pos-view" readonly aria-label="${esc(tr("builder.posPreview"))}" title="${esc(tr("builder.posPreview"))}"></textarea>
+              </div>
+              <div class="seq-view seq-view-neg">
+                <header>
+                  <h3 style="color: var(--neg)">${tr("builder.neg")}</h3>
+                  ${seqCopyIcon("seq-copy-neg", "neg", "btn.copyNeg")}
+                </header>
+                <textarea id="seq-neg-view" readonly aria-label="${esc(tr("builder.negPreview"))}" title="${esc(tr("builder.negPreview"))}"></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn primary" id="seq-close">${tr("common.close")}</button>
+    </div>
+  `);
+  $("modal").classList.add("modal-seq");
+
+  $("seq-select").addEventListener("change", () => {
+    seqPrefs().lastId = $("seq-select").value;
+    saveSeqPrefs();
+    renderSequencer();
+  });
+  $("seq-new").addEventListener("click", () => {
+    const name = window.prompt(tr("seq.promptName"), seqDefaultName());
+    if (name === null) return;
+    const row = {
+      id: uid("seq_user"),
+      name: name.trim() || seqDefaultName(),
+      items: [],
+      created: nowIso(),
+      updated: today(),
+      source: "user",
+      archived: false,
+    };
+    state.data.sequences.push(row);
+    seqPrefs().lastId = row.id;
+    saveSeqPrefs();
+    scheduleSave();
+    renderSequencer();
+  });
+  $("seq-rename").addEventListener("click", () => {
+    const seq = seqActive();
+    if (!seq) return;
+    const name = window.prompt(tr("seq.promptName"), seq.name || "");
+    if (name === null || !name.trim()) return;
+    seq.name = name.trim();
+    seq.updated = today();
+    scheduleSave();
+    renderSequencer();
+  });
+  $("seq-remove").addEventListener("click", () => {
+    const seq = seqActive();
+    if (!seq) return;
+    if (!window.confirm(tr("seq.removeConfirm", { name: seq.name || "" }))) return;
+    seq.archived = true;
+    seq.updated = today();
+    if (seqPrefs().lastId === seq.id) seqPrefs().lastId = "";
+    saveSeqPrefs();
+    scheduleSave();
+    renderSequencer();
+  });
+  $("seq-prev").addEventListener("click", () => seqStep(-1));
+  $("seq-next").addEventListener("click", () => seqStep(1));
+  $("seq-reload").addEventListener("click", () => {
+    const seq = seqActive();
+    if (seq && seq.current >= 0) seqGo(seq, seq.current);
+  });
+  $("seq-copy-pos").addEventListener("click", () => copyText(formatPrompt(state.positive), $("seq-copy-pos")));
+  $("seq-copy-neg").addEventListener("click", () => copyText(formatPrompt(state.negative), $("seq-copy-neg")));
+  $("seq-autocopy").addEventListener("change", () => {
+    seqPrefs().autoCopy = $("seq-autocopy").checked;
+    saveSeqPrefs();
+  });
+  $("seq-add-btn").addEventListener("click", () => {
+    const id = $("seq-add-tpl").value;
+    if (!id) return;
+    seqAddTemplate(id);
+  });
+  $("seq-add-group-btn").addEventListener("click", () => seqAddGroup($("seq-add-group").value));
+  $("seq-close").addEventListener("click", closeModal);
+  const box = $("seq-items");
+  box.addEventListener("click", (ev) => {
+    const hit = ev.target.closest("[data-seq-go],[data-seq-up],[data-seq-down],[data-seq-del]");
+    if (!hit) return;
+    const seq = seqActive();
+    if (!seq) return;
+    if (hit.hasAttribute("data-seq-go")) seqGo(seq, Number(hit.getAttribute("data-seq-go")));
+    else if (hit.hasAttribute("data-seq-up")) {
+      const i = Number(hit.getAttribute("data-seq-up"));
+      seqMove(i, i - 1, '#seq-items [data-seq-up="%i"]');
+    } else if (hit.hasAttribute("data-seq-down")) {
+      const i = Number(hit.getAttribute("data-seq-down"));
+      seqMove(i, i + 1, '#seq-items [data-seq-down="%i"]');
+    } else if (hit.hasAttribute("data-seq-del")) seqRemoveAt(Number(hit.getAttribute("data-seq-del")));
+  });
+  box.addEventListener("change", (ev) => {
+    const cb = ev.target.closest("[data-seq-done]");
+    const seq = seqActive();
+    if (!cb || !seq) return;
+    const it = seq.items[Number(cb.getAttribute("data-seq-done"))];
+    if (!it) return;
+    if (cb.checked) it.done = true;
+    else delete it.done;
+    scheduleSave(SEQ_SAVE_DELAY);
+    renderSequencer();
+  });
+  box.addEventListener("pointerdown", (ev) => {
+    if (ev.button != null && ev.button !== 0) return;
+    const handle = ev.target.closest("[data-seq-drag]");
+    if (!handle) return;
+    ev.preventDefault();
+    seqDrag = { from: Number(handle.getAttribute("data-seq-drag")), startY: ev.clientY, moved: false, to: null };
+    document.addEventListener("pointermove", onSeqDragMove, true);
+    document.addEventListener("pointerup", onSeqDragUp, true);
+    document.addEventListener("pointercancel", onSeqDragUp, true);
+  });
+  initSeqSplit();
+  renderSequencer();
+  const next = $("seq-next");
+  if (next && !next.disabled) next.focus();
+}
+
 function openCharacterManager(focusId) { openLibrary("characters", focusId); }
 
 function newCharacter(group) {
@@ -2528,6 +3066,7 @@ function openModal(html) {
   hideMenus();
   modalPrevFocus = document.activeElement;
   $("modal").classList.remove("modal-lib");
+  $("modal").classList.remove("modal-seq");
   $("modal").removeAttribute("data-lib");
   $("modal").innerHTML = html;
   const modal = $("modal");
@@ -2555,6 +3094,7 @@ function openModal(html) {
 function closeModal() {
   $("modal-back").classList.add("hidden");
   $("modal").classList.remove("modal-lib");
+  $("modal").classList.remove("modal-seq");
   $("modal").removeAttribute("data-lib");
   $("modal").innerHTML = "";
   const prev = modalPrevFocus;
@@ -2818,6 +3358,7 @@ function bindEvents() {
   $("btn-cats").addEventListener("click", () => { hideMenus(); openCategoryManager(); });
   $("btn-chars").addEventListener("click", () => { hideMenus(); openCharacterManager(); });
   $("btn-tpls").addEventListener("click", () => { hideMenus(); openTemplateManager(); });
+  $("btn-seq").addEventListener("click", () => { hideMenus(); openSequencer(); });
   $("btn-manage-char").addEventListener("click", () => openCharacterManager($("char-select").value));
   $("btn-manage-tpl").addEventListener("click", () => openTemplateManager($("tpl-select").value));
   $("btn-export").addEventListener("click", async () => {
@@ -2880,6 +3421,7 @@ function bindEvents() {
     undoClearAllPrompts();
   });
   $("btn-save-tpl").addEventListener("click", saveCurrentAsTemplate);
+  $("btn-open-seq").addEventListener("click", () => openSequencer());
 
   // Text boxes and chips stay in two-way sync: typing updates the chips live, chip edits rewrite the text.
   const syncTimers = {};
@@ -2945,6 +3487,19 @@ function bindEvents() {
   });
   document.addEventListener("keydown", (ev) => {
     const modalOpen = $("modal-back") && !$("modal-back").classList.contains("hidden");
+    if (seqOpen() && !ev.ctrlKey && !ev.metaKey) {
+      // Sequencer: Alt+Left / Alt+Right anywhere, PageUp / PageDown when not typing in a field.
+      let dir = 0;
+      if (ev.altKey && !ev.shiftKey && ev.key === "ArrowRight") dir = 1;
+      else if (ev.altKey && !ev.shiftKey && ev.key === "ArrowLeft") dir = -1;
+      else if (!ev.altKey && !ev.shiftKey && !isTypingTarget(ev.target) && ev.key === "PageDown") dir = 1;
+      else if (!ev.altKey && !ev.shiftKey && !isTypingTarget(ev.target) && ev.key === "PageUp") dir = -1;
+      if (dir) {
+        ev.preventDefault();
+        if (!ev.repeat) seqStep(dir);
+        return;
+      }
+    }
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
       ev.preventDefault();
       hideMenus();
@@ -3053,6 +3608,7 @@ async function startLiveReload() {
         renderAll();
         const libKind = libOpenKind();
         if (libKind) renderLibrary(libKind);
+        if (seqOpen()) renderSequencer();
         setStatus("ok", tr("status.synced"));
       }
       state._lastRevision = rev;

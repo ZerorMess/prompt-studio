@@ -35,13 +35,14 @@ OLD_DIR = DATA / "_old"
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 
-COLLECTIONS = ("categories", "subcategories", "entries", "templates", "characters")
+COLLECTIONS = ("categories", "subcategories", "entries", "templates", "characters", "sequences")
 PREFIX = {
     "categories": "cat_user",
     "subcategories": "sub_user",
     "entries": "e_user",
     "templates": "t_user",
     "characters": "c_user",
+    "sequences": "seq_user",
 }
 
 
@@ -173,6 +174,10 @@ def normalize_document(incoming, old=None) -> dict:
     meta.setdefault("version", "1.0")
     doc["meta"] = meta
     old = old or {}
+    # Sequencer data: a client that predates it (or a partial POST) may omit the key entirely.
+    # Keep the stored sequences untouched in that case instead of archiving them.
+    if "sequences" not in doc and isinstance(old.get("sequences"), list):
+        doc["sequences"] = old["sequences"]
     for key in COLLECTIONS:
         items = doc.get(key, [])
         if items is None:
@@ -188,13 +193,13 @@ def normalize_document(incoming, old=None) -> dict:
         cat.setdefault("source", "user")
         cat.setdefault("name", "")
         cat.setdefault("notes", "")
-    for item in doc["subcategories"] + doc["entries"] + doc["templates"] + doc["characters"]:
+    for item in doc["subcategories"] + doc["entries"] + doc["templates"] + doc["characters"] + doc["sequences"]:
         item.setdefault("archived", False)
         item.setdefault("source", "user")
     # Library fields (all optional): group (str), favorite (bool), created (date / ISO time), order (number).
     # Do not invent `order` here: a missing value means “unranked” and Custom sort lists those first.
     # Stamp `created` once: keep the stored value, else the old `updated`, else now for brand-new ids.
-    for key in ("templates", "characters"):
+    for key in ("templates", "characters", "sequences"):
         old_map = index_by_id(old.get(key, []))
         for item in doc[key]:
             if item.get("created"):
@@ -207,6 +212,10 @@ def normalize_document(incoming, old=None) -> dict:
             else:
                 stamp = item.get("updated")
             item["created"] = stamp or today()
+    for seq in doc["sequences"]:
+        seq.setdefault("name", "")
+        if not isinstance(seq.get("items"), list):
+            seq["items"] = []
     for ch in doc["characters"]:
         if ch.get("age") in (None, ""):
             ch["age"] = 19
