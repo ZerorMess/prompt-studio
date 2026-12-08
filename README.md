@@ -127,6 +127,8 @@ req = urllib.request.Request(base, json.dumps(doc).encode("utf-8"), {"Content-Ty
 print(json.load(urllib.request.urlopen(req)))
 ```
 
+Who may call the local API: requests must be addressed to `127.0.0.1:<port>` or `localhost:<port>` (the `Host` header), and a request that carries an `Origin` header must come from that same address. Scripts and `curl` send no `Origin` and work as shown above. Other web pages open in your browser get `403` and cannot read or change the dictionary.
+
 ## Usage notes
 
 - You can edit a tag's weight beside the chip. Copied text is written as `(tag:1.2)`.
@@ -143,7 +145,7 @@ print(json.load(urllib.request.urlopen(req)))
 
 ## 繁體中文（簡要）
 
-本機提示詞字典與組詞工具，只綁在 `127.0.0.1`，詞庫留在你的電腦上。
+本機提示詞字典與組詞工具，只綁在 `127.0.0.1`，詞庫留在你的電腦上。本機 API 只接受送到 `127.0.0.1:<port>`／`localhost:<port>` 的請求；帶 `Origin` 的請求必須來自同一位址，瀏覽器裡的其他網頁會收到 403。腳本和 `curl` 不帶 `Origin`，照常可用。
 
 - 瀏覽器：執行 `start.bat` 或 `py -3 serve.py`，再開 http://127.0.0.1:8765。不要直接雙擊 `index.html`。
 - 桌面版：在 `desktop\` 執行 `npm install` 後 `npm run build` 或 `npm run dev`。

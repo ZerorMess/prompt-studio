@@ -105,12 +105,13 @@ class HealthTests(unittest.TestCase):
 
 
 class ProtocolTests(unittest.TestCase):
-    def test_options_any_path_is_204_with_cors(self):
+    def test_options_any_path_is_204_with_cors_for_the_app_origin(self):
+        origin = f"http://127.0.0.1:{urlparse(BASE).port}"
         for path in ("/api/data", "/api/dictionary", "/no/such/path"):
-            status, headers, raw = harness.request(BASE, "OPTIONS", path)
+            status, headers, raw = harness.request(BASE, "OPTIONS", path, headers={"Origin": origin})
             self.assertEqual(status, 204, path)
             self.assertEqual(raw, b"", path)
-            self.assertEqual(headers.get("Access-Control-Allow-Origin"), "*", path)
+            self.assertEqual(headers.get("Access-Control-Allow-Origin"), origin, path)
             self.assertEqual(headers.get("Access-Control-Allow-Methods"), "GET, POST, PUT, OPTIONS", path)
             self.assertEqual(headers.get("Access-Control-Allow-Headers"), "Content-Type", path)
 
@@ -293,6 +294,183 @@ class DocumentTests(unittest.TestCase):
         status, r = save(doc, "/api/data", "PUT")
         self.assertEqual(status, 200, r)
         self.assertIs(r.get("ok"), True)
+
+
+def raw_request(head: bytes, timeout: float = 15):
+    """Sends a hand-written request (for headers urllib will not send) and returns (status, body dict)."""
+    import socket
+
+    with socket.create_connection(("127.0.0.1", urlparse(BASE).port), timeout=timeout) as s:
+        s.sendall(head)
+        data = b""
+        while True:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+    head_part, _, body = data.partition(b"\r\n\r\n")
+    status = int(head_part.split(b" ", 2)[1])
+    return status, json.loads(body.decode("utf-8")) if body else None
+
+
+FORBIDDEN_HOST = {"ok": False, "error": "forbidden host"}
+FORBIDDEN_ORIGIN = {"ok": False, "error": "forbidden origin"}
+
+
+class AccessTests(unittest.TestCase):
+    """Only this machine's own pages and scripts may use the API.
+
+    Host must be 127.0.0.1 or localhost on the port the server is bound to (blocks DNS rebinding).
+    A request that carries Origin must come from that same address (blocks other web pages).
+    Requests without Origin (local scripts, curl) are allowed as before.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.port = urlparse(BASE).port
+        cls.app_origins = (f"http://127.0.0.1:{cls.port}", f"http://localhost:{cls.port}")
+        cls.bad_origins = (
+            "http://evil.example",
+            "null",
+            f"http://127.0.0.1:{cls.port + 1}",
+            f"https://127.0.0.1:{cls.port}",
+            f"http://127.0.0.1:{cls.port}.evil.example",
+        )
+
+    def call(self, method, path, headers, body=None):
+        status, hdrs, raw = harness.request(BASE, method, path, body, headers=headers, timeout=30)
+        return status, hdrs, (json.loads(raw.decode("utf-8")) if raw else None)
+
+    def doc(self):
+        _, doc = get("/api/data")
+        return doc
+
+    def test_bad_host_is_403_on_every_kind_of_request(self):
+        doc = self.doc()
+        for host in ("evil.example", f"evil.example:{self.port}", f"127.0.0.1:{self.port + 1}",
+                     "127.0.0.1", f"192.168.0.1:{self.port}", f"[::1]:{self.port}", f"localhost.:{self.port}"):
+            for method, path, body in (("GET", "/api/data", None), ("POST", "/api/data", doc),
+                                       ("GET", "/api/health", None), ("OPTIONS", "/api/data", None),
+                                       ("GET", "/", None)):
+                status, hdrs, payload = self.call(method, path, {"Host": host}, body)
+                label = f"{method} {path} Host: {host}"
+                self.assertEqual(status, 403, label)
+                self.assertEqual(payload, FORBIDDEN_HOST, label)
+                self.assertIsNone(hdrs.get("Access-Control-Allow-Origin"), label)
+
+    def test_bad_host_post_does_not_write(self):
+        _, h0 = get("/api/health")
+        status, _, _ = self.call("POST", "/api/data", {"Host": "evil.example"}, self.doc())
+        self.assertEqual(status, 403)
+        _, h1 = get("/api/health")
+        self.assertEqual(h1["revision"], h0["revision"])
+
+    def test_host_is_case_insensitive_and_localhost_works(self):
+        for host in (f"127.0.0.1:{self.port}", f"localhost:{self.port}", f"LocalHost:{self.port}"):
+            status, _, payload = self.call("GET", "/api/health", {"Host": host})
+            self.assertEqual(status, 200, host)
+            self.assertIs(payload.get("ok"), True, host)
+
+    def test_missing_or_repeated_host_is_403(self):
+        status, payload = raw_request(b"GET /api/health HTTP/1.0\r\n\r\n")
+        self.assertEqual((status, payload), (403, FORBIDDEN_HOST), "no Host")
+        status, payload = raw_request(
+            f"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nHost: evil.example\r\n"
+            "Connection: close\r\n\r\n".encode()
+        )
+        self.assertEqual((status, payload), (403, FORBIDDEN_HOST), "two Hosts")
+
+    def test_foreign_origin_is_403_for_get_post_and_options(self):
+        doc = self.doc()
+        for origin in self.bad_origins:
+            for method, path, body in (("GET", "/api/data", None), ("POST", "/api/data", doc),
+                                       ("OPTIONS", "/api/data", None), ("GET", "/api/health", None),
+                                       ("GET", "/api/export", None), ("POST", "/api/settings", {"language": "en"})):
+                status, hdrs, payload = self.call(method, path, {"Origin": origin}, body)
+                label = f"{method} {path} Origin: {origin}"
+                self.assertEqual(status, 403, label)
+                self.assertEqual(payload, FORBIDDEN_ORIGIN, label)
+                self.assertIsNone(hdrs.get("Access-Control-Allow-Origin"), label)
+
+    def test_foreign_origin_post_does_not_write(self):
+        _, h0 = get("/api/health")
+        doc = self.doc()
+        doc["templates"].append({"id": "t_test_from_evil", "name": "x", "positive": [], "negative": []})
+        for origin in ("http://evil.example", "null"):
+            status, _, _ = self.call("POST", "/api/data", {"Origin": origin}, doc)
+            self.assertEqual(status, 403, origin)
+        _, h1 = get("/api/health")
+        self.assertEqual(h1["revision"], h0["revision"])
+        self.assertNotIn("t_test_from_evil", [t["id"] for t in self.doc()["templates"]])
+
+    def test_repeated_origin_is_403(self):
+        ok = self.app_origins[0]
+        status, payload = raw_request(
+            f"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nOrigin: {ok}\r\n"
+            f"Origin: http://evil.example\r\nConnection: close\r\n\r\n".encode()
+        )
+        self.assertEqual((status, payload), (403, FORBIDDEN_ORIGIN))
+
+    def test_app_origin_gets_its_own_origin_back(self):
+        for origin in self.app_origins:
+            status, hdrs, doc = self.call("GET", "/api/data", {"Origin": origin})
+            self.assertEqual(status, 200, origin)
+            self.assertEqual(hdrs.get("Access-Control-Allow-Origin"), origin, origin)
+            self.assertIn("Origin", hdrs.get("Vary") or "", origin)
+            status, hdrs, r = self.call("POST", "/api/data", {"Origin": origin}, doc)
+            self.assertEqual(status, 200, f"POST {origin}: {r}")
+            self.assertEqual(hdrs.get("Access-Control-Allow-Origin"), origin, origin)
+            status, hdrs, _ = self.call("OPTIONS", "/api/data", {"Origin": origin})
+            self.assertEqual(status, 204, origin)
+            self.assertEqual(hdrs.get("Access-Control-Allow-Origin"), origin, origin)
+
+    def test_no_origin_is_allowed_like_before_without_cors(self):
+        status, hdrs, doc = self.call("GET", "/api/data", {})
+        self.assertEqual(status, 200)
+        self.assertIsNone(hdrs.get("Access-Control-Allow-Origin"))
+        status, hdrs, r = self.call("POST", "/api/data", {}, doc)
+        self.assertEqual(status, 200, r)
+        self.assertIs(r.get("ok"), True)
+        self.assertIsNone(hdrs.get("Access-Control-Allow-Origin"))
+        for path in ("/api/health", "/", "/app.js"):
+            status, hdrs, _ = harness.request(BASE, "GET", path)
+            self.assertEqual(status, 200, path)
+            self.assertIsNone(hdrs.get("Access-Control-Allow-Origin"), path)
+
+    def test_wildcard_cors_is_gone(self):
+        for method in ("GET", "OPTIONS"):
+            for headers in ({}, {"Origin": "http://evil.example"}, {"Origin": self.app_origins[0]}):
+                _, hdrs, _ = harness.request(BASE, method, "/api/data", headers=headers)
+                self.assertNotEqual(hdrs.get("Access-Control-Allow-Origin"), "*", f"{method} {headers}")
+
+    def test_odd_header_spellings_are_still_checked(self):
+        # Both servers must read these the same way; none of them may slip a foreign Origin past.
+        p = self.port
+        # A malformed "Origin :" line: serve.py refuses the request as malformed (400), the desktop
+        # app reads it as Origin (403). Either way it is refused.
+        status, _ = raw_request(
+            f"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\nOrigin : http://evil.example\r\n"
+            "Connection: close\r\n\r\n".encode()
+        )
+        self.assertIn(status, (400, 403), "space before colon")
+        cases = {
+            "bare LF before Origin": f"Host: 127.0.0.1:{p}\r\nX-A: a\nOrigin: http://evil.example\r\n",
+            "tab-padded foreign Origin": f"Host: 127.0.0.1:{p}\r\nOrigin:\thttp://evil.example\t\r\n",
+        }
+        for label, hdrs in cases.items():
+            status, payload = raw_request(f"GET /api/health HTTP/1.1\r\n{hdrs}Connection: close\r\n\r\n".encode())
+            self.assertEqual((status, payload), (403, FORBIDDEN_ORIGIN), label)
+        status, payload = raw_request(
+            f"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{p}\xa0\r\nConnection: close\r\n\r\n".encode("latin-1")
+        )
+        self.assertEqual((status, payload), (403, FORBIDDEN_HOST), "NBSP after Host")
+
+    def test_absolute_form_target_is_404(self):
+        status, payload = raw_request(
+            f"GET http://evil.example/api/health HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n"
+            "Connection: close\r\n\r\n".encode()
+        )
+        self.assertEqual((status, payload), (404, {"ok": False, "error": "not found"}))
 
 
 if __name__ == "__main__":

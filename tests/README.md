@@ -49,7 +49,7 @@ have) are skipped for `--target desktop`.
 
 | File | Checks |
 | --- | --- |
-| `test_api.py` | `/api/health` fields (`ok`, `updated`, `entries`, `revision`, `port`) and revision counting; `OPTIONS` preflight; JSON 404 for unknown paths and methods; only the UI files are served (no `data/`, backups, `serve.py`, path tricks); whole-document save rules (aliases, unknown fields kept, omitted ids archived, omitted `sequences` kept, `created` stamped); settings and export |
+| `test_api.py` | `/api/health` fields (`ok`, `updated`, `entries`, `revision`, `port`) and revision counting; `OPTIONS` preflight; who may call the API (bad `Host` and foreign `Origin` get a JSON 403 on GET, POST and OPTIONS and nothing is written; no `Origin` works; the app's own origin gets itself back in `Access-Control-Allow-Origin`); JSON 404 for unknown paths and methods; only the UI files are served (no `data/`, backups, `serve.py`, path tricks); whole-document save rules (aliases, unknown fields kept, omitted ids archived, omitted `sequences` kept, `created` stamped); settings and export |
 | `ui/uitest_clear_all.py` | "Clear all prompts", undo button, Ctrl+Z, labels in all five languages |
 | `ui/uitest_tpl_append.py` | Apply template in append or overwrite mode, undo, persisted choice |
 | `ui/uitest_builder_scroll.py` | Sticky builder tools, independent prompt scrolling, long chips, character copy button |
