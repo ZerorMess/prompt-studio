@@ -85,6 +85,25 @@ with sync_playwright() as p:
     if health()["revision"] != rev1:
         errs.append("a refused save changed the dictionary")
 
+    # 2b. With that stale token, a change made elsewhere (a script) triggers live reload: the page
+    #     says why it cannot load, and does not retry the refused load every second.
+    before = len([s for s in api_status if s[0] == 401 and s[2] == "/api/dictionary" and s[1] == "GET"])
+    _, doc = harness.get_json(BASE, "/api/data")
+    doc.setdefault("meta", {})["x_uitest_auth_script"] = "changed by a script"
+    harness.post_json(BASE, "/api/data", doc)
+    page.wait_for_timeout(3500)
+    live = page.evaluate("""() => {
+      const el = document.getElementById('status');
+      return { cls: el.className, status: el.textContent,
+               expected: tr("status.loadFailed", { msg: tr("err.unauthorized") }) };
+    }""")
+    refused_loads = len([s for s in api_status if s[0] == 401 and s[2] == "/api/dictionary" and s[1] == "GET"]) - before
+    res["stale_live_reload"] = dict(live, refused_loads=refused_loads)
+    if live["status"] != live["expected"] or "err" not in live["cls"].split():
+        errs.append(f"stale token: live reload message {live['status']!r}")
+    if refused_loads != 1:
+        errs.append(f"stale token: live reload tried {refused_loads} refused loads in 3.5 s (want 1)")
+
     # 3. Reloading picks up the server's token again.
     harness.open_app(page)
     again = page.evaluate("""async () => {
