@@ -559,8 +559,8 @@ mod access_tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            let _ = handle_client(stream);
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = handle_client(&mut stream);
         });
         let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
         client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
