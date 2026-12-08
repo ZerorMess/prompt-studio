@@ -111,7 +111,14 @@ def _write_new_file(path: Path, data: dict, replace: bool) -> bool:
         elif os.name == "nt":
             os.rename(tmp, path)
         else:
-            os.link(tmp, path)
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                raise
+            except OSError:
+                # No hard links on this file system: create directly (not atomic, still exclusive).
+                with open(path, "xb") as f:
+                    f.write(text.encode("utf-8"))
         return True
     except FileExistsError:
         return False

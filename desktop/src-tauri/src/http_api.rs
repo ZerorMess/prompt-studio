@@ -79,8 +79,9 @@ pub fn start_server() -> Result<u16, String> {
         .local_addr()
         .map_err(|e| e.to_string())?
         .port();
-    write_port_file(port)?;
+    // Before port.txt, so a broken config.local.json never leaves it naming a dead port.
     crate::auth::init(&studio_root()?)?;
+    write_port_file(port)?;
     // Ensure a revision exists from current file
     if let Ok(doc) = dictionary::load() {
         if let Some(updated) = doc.get("meta").and_then(|m| m.get("updated")).and_then(|v| v.as_str()) {
