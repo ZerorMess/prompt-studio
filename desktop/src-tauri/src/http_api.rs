@@ -113,11 +113,62 @@ fn append_log(line: &str) -> Result<(), String> {
     writeln!(file, "[{ts}] {line}").map_err(|e| e.to_string())
 }
 
+/// Who may use the API. `Ok(Some(origin))`: allowed, echo `origin` in CORS headers;
+/// `Ok(None)`: allowed, no CORS headers; `Err(reason)`: answer 403 with that reason.
+///
+/// - Exactly one `Host`, equal to `127.0.0.1:<port>` or `localhost:<port>` (case-insensitive),
+///   where `<port>` is the port the server is bound to. Blocks DNS rebinding.
+/// - A request with `Origin` must come from `http://127.0.0.1:<port>` or `http://localhost:<port>`.
+///   Browsers always send Origin on cross-site requests, so other web pages are refused;
+///   `null` (sandboxed pages, file://) is refused too. The app's own webview loads
+///   `http://127.0.0.1:<port>/`, so it is covered by the first entry.
+/// - No `Origin` (local scripts, curl): allowed as before.
+///
+/// serve.py's `check_access` implements the same rules; keep them in step.
+/// `headers` keys are lowercase, as `read_request` returns them.
+pub(crate) fn check_access(headers: &[(String, String)], port: u16) -> Result<Option<String>, &'static str> {
+    let values = |name: &str| -> Vec<&str> {
+        headers.iter().filter(|(k, _)| k == name).map(|(_, v)| v.trim()).collect()
+    };
+    let local = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+    match values("host").as_slice() {
+        [host] if local.iter().any(|a| host.eq_ignore_ascii_case(a)) => {}
+        _ => return Err("forbidden host"),
+    }
+    match values("origin").as_slice() {
+        [] => Ok(None),
+        [origin]
+            if local
+                .iter()
+                .any(|a| origin.eq_ignore_ascii_case(&format!("http://{a}"))) =>
+        {
+            Ok(Some(origin.to_string()))
+        }
+        _ => Err("forbidden origin"),
+    }
+}
+
+/// The connection a response goes to, and the origin (if any) its CORS headers name.
+struct Reply<'a> {
+    stream: &'a mut TcpStream,
+    allow_origin: Option<String>,
+}
+
 fn handle_client(mut stream: TcpStream) -> Result<(), String> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
-    let (method, path, body, _) = read_request(&mut stream)?;
+    let (method, path, body, headers) = read_request(&mut stream)?;
     let path_only = path.split('?').next().unwrap_or(&path).to_string();
+    let port = stream.local_addr().map(|a| a.port()).unwrap_or(0);
+
+    let allow_origin = match check_access(&headers, port) {
+        Ok(origin) => origin,
+        Err(reason) => {
+            let mut reply = Reply { stream: &mut stream, allow_origin: None };
+            return send_json(&mut reply, 403, &json!({"ok": false, "error": reason}));
+        }
+    };
+    let mut stream = Reply { stream: &mut stream, allow_origin };
 
     if method == "OPTIONS" {
         return send(
@@ -143,10 +194,6 @@ fn handle_client(mut stream: TcpStream) -> Result<(), String> {
                 .and_then(|d| d.get("entries"))
                 .and_then(|v| v.as_array())
                 .map(|a| a.len())
-                .unwrap_or(0);
-            let port = stream
-                .local_addr()
-                .map(|a| a.port())
                 .unwrap_or(0);
             let payload = json!({
                 "ok": true,
@@ -240,7 +287,7 @@ fn parse_json_body(body: &[u8]) -> Result<Value, String> {
 }
 
 /// Embedded UI by default. Set PROMPT_STUDIO_DEV_UI=<repo root> to serve files from disk while developing.
-fn serve_static(stream: &mut TcpStream, name: &str, embedded: &'static [u8]) -> Result<(), String> {
+fn serve_static(stream: &mut Reply, name: &str, embedded: &'static [u8]) -> Result<(), String> {
     if let Ok(dir) = std::env::var("PROMPT_STUDIO_DEV_UI") {
         if !dir.trim().is_empty() {
             return serve_from(stream, PathBuf::from(dir).join(name));
@@ -255,7 +302,7 @@ fn serve_static(stream: &mut TcpStream, name: &str, embedded: &'static [u8]) -> 
     send_bytes(stream, 200, ctype, embedded.to_vec(), None)
 }
 
-fn serve_from(stream: &mut TcpStream, path: PathBuf) -> Result<(), String> {
+fn serve_from(stream: &mut Reply, path: PathBuf) -> Result<(), String> {
     let bytes = std::fs::read(&path).map_err(|e| format!("讀不到 {}: {e}", path.display()))?;
     let ctype = match path.extension().and_then(|s| s.to_str()) {
         Some("html") => "text/html; charset=utf-8",
@@ -269,30 +316,39 @@ fn serve_from(stream: &mut TcpStream, path: PathBuf) -> Result<(), String> {
     send_bytes(stream, 200, ctype, bytes, None)
 }
 
-fn cors_headers() -> String {
-    "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nCache-Control: no-store\r\n".into()
+/// Every response varies by Origin; only an allowed origin (see `check_access`) gets CORS headers.
+fn cors_headers(allow_origin: Option<&str>) -> String {
+    let mut out = String::from("Vary: Origin\r\nCache-Control: no-store\r\n");
+    if let Some(origin) = allow_origin {
+        out.push_str(&format!(
+            "Access-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Methods: GET, POST, PUT, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n"
+        ));
+    }
+    out
 }
 
-fn send(stream: &mut TcpStream, status: u16, ctype: &str, body: &[u8]) -> Result<(), String> {
+fn send(stream: &mut Reply, status: u16, ctype: &str, body: &[u8]) -> Result<(), String> {
     send_bytes(stream, status, ctype, body.to_vec(), None)
 }
 
-fn send_json(stream: &mut TcpStream, status: u16, value: &Value) -> Result<(), String> {
+fn send_json(stream: &mut Reply, status: u16, value: &Value) -> Result<(), String> {
     let body = serde_json::to_vec_pretty(value).unwrap_or_else(|_| b"{}".to_vec());
     send_bytes(stream, status, "application/json; charset=utf-8", body, None)
 }
 
 fn send_bytes(
-    stream: &mut TcpStream,
+    reply: &mut Reply,
     status: u16,
     ctype: &str,
     body: Vec<u8>,
     disposition: Option<&str>,
 ) -> Result<(), String> {
+    let stream = &mut *reply.stream;
     let reason = match status {
         200 => "OK",
         204 => "No Content",
         400 => "Bad Request",
+        403 => "Forbidden",
         404 => "Not Found",
         500 => "Internal Server Error",
         _ => "OK",
@@ -300,7 +356,7 @@ fn send_bytes(
     let mut head = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n{}",
         body.len(),
-        cors_headers()
+        cors_headers(reply.allow_origin.as_deref())
     );
     if let Some(d) = disposition {
         head.push_str(&format!("Content-Disposition: {d}\r\n"));
@@ -371,6 +427,156 @@ fn read_request(stream: &mut TcpStream) -> Result<(String, String, Vec<u8>, Vec<
     }
     body.truncate(content_length);
     Ok((method, path, body, headers))
+}
+
+#[cfg(test)]
+mod access_tests {
+    use super::*;
+
+    fn h(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn local_host_without_origin_is_allowed_without_cors() {
+        for host in ["127.0.0.1:8767", "localhost:8767", "LOCALHOST:8767", " 127.0.0.1:8767 "] {
+            assert_eq!(check_access(&h(&[("host", host)]), 8767), Ok(None), "{host}");
+        }
+    }
+
+    #[test]
+    fn other_hosts_are_forbidden() {
+        for host in [
+            "evil.example",
+            "evil.example:8767",
+            "127.0.0.1:8765",
+            "127.0.0.1",
+            "[::1]:8767",
+            "localhost.:8767",
+            "127.0.0.1:8767.evil.example",
+            "",
+        ] {
+            assert_eq!(check_access(&h(&[("host", host)]), 8767), Err("forbidden host"), "{host}");
+        }
+        assert_eq!(check_access(&h(&[]), 8767), Err("forbidden host"), "no Host");
+        assert_eq!(
+            check_access(&h(&[("host", "127.0.0.1:8767"), ("host", "evil.example")]), 8767),
+            Err("forbidden host"),
+            "two Hosts"
+        );
+    }
+
+    #[test]
+    fn app_origin_is_echoed() {
+        for origin in ["http://127.0.0.1:8767", "http://localhost:8767", "HTTP://LocalHost:8767"] {
+            assert_eq!(
+                check_access(&h(&[("host", "127.0.0.1:8767"), ("origin", origin)]), 8767),
+                Ok(Some(origin.to_string())),
+                "{origin}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_origins_are_forbidden() {
+        for origin in [
+            "http://evil.example",
+            "null",
+            "",
+            "http://127.0.0.1:8765",
+            "https://127.0.0.1:8767",
+            "http://127.0.0.1:8767/",
+            "http://127.0.0.1:8767.evil.example",
+            "http://tauri.localhost",
+            "tauri://localhost",
+        ] {
+            assert_eq!(
+                check_access(&h(&[("host", "127.0.0.1:8767"), ("origin", origin)]), 8767),
+                Err("forbidden origin"),
+                "{origin}"
+            );
+        }
+        assert_eq!(
+            check_access(
+                &h(&[
+                    ("host", "127.0.0.1:8767"),
+                    ("origin", "http://127.0.0.1:8767"),
+                    ("origin", "http://evil.example")
+                ]),
+                8767
+            ),
+            Err("forbidden origin"),
+            "two Origins"
+        );
+    }
+
+    #[test]
+    fn bad_host_wins_over_good_origin() {
+        assert_eq!(
+            check_access(&h(&[("host", "evil.example"), ("origin", "http://127.0.0.1:8767")]), 8767),
+            Err("forbidden host")
+        );
+    }
+
+    /// Sends `request` to `handle_client` on a throwaway loopback port; returns the raw response.
+    /// `{port}` in `request` is replaced with that port.
+    fn round_trip(request: &str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let _ = handle_client(stream);
+        });
+        let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        client
+            .write_all(request.replace("{port}", &port.to_string()).as_bytes())
+            .unwrap();
+        let mut response = String::new();
+        let _ = client.read_to_string(&mut response);
+        server.join().unwrap();
+        response
+    }
+
+    #[test]
+    fn server_refuses_foreign_origin_preflight_with_json_403() {
+        let r = round_trip(
+            "OPTIONS /api/data HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://evil.example\r\nConnection: close\r\n\r\n",
+        );
+        assert!(r.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{r}");
+        assert!(!r.contains("Access-Control-Allow-Origin"), "{r}");
+        let body: Value = serde_json::from_str(r.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(body, json!({"ok": false, "error": "forbidden origin"}));
+    }
+
+    #[test]
+    fn server_refuses_foreign_host_with_json_403() {
+        let r = round_trip("OPTIONS /api/data HTTP/1.1\r\nHost: evil.example:{port}\r\nConnection: close\r\n\r\n");
+        assert!(r.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{r}");
+        let body: Value = serde_json::from_str(r.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(body, json!({"ok": false, "error": "forbidden host"}));
+    }
+
+    #[test]
+    fn server_answers_app_origin_preflight_with_its_own_origin() {
+        let r = round_trip(
+            "OPTIONS /api/data HTTP/1.1\r\nHost: localhost:{port}\r\nOrigin: http://localhost:{port}\r\nConnection: close\r\n\r\n",
+        );
+        assert!(r.starts_with("HTTP/1.1 204 "), "{r}");
+        let acao = r
+            .lines()
+            .find_map(|l| l.strip_prefix("Access-Control-Allow-Origin: "))
+            .unwrap_or("");
+        assert!(acao.starts_with("http://localhost:") && acao != "*", "{r}");
+        assert!(r.contains("\r\nVary: Origin\r\n"), "{r}");
+    }
+
+    #[test]
+    fn server_sends_no_cors_without_origin() {
+        let r = round_trip("OPTIONS /api/data HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+        assert!(r.starts_with("HTTP/1.1 204 "), "{r}");
+        assert!(!r.contains("Access-Control-Allow-Origin"), "{r}");
+    }
 }
 
 #[cfg(test)]

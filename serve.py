@@ -5,6 +5,8 @@
 Binds to http://127.0.0.1:8765 by default (override with --port or PROMPT_STUDIO_PORT).
 - Serves only the UI files the desktop app embeds (everything else is a JSON 404)
 - Answers like the desktop app's local API (desktop/src-tauri/src/http_api.rs is the reference)
+- Refuses requests not addressed to 127.0.0.1/localhost on its port, and requests from other
+  web pages (see check_access); local scripts that send no Origin work as before
 - Reads and writes data/dictionary.json; falls back to data/dictionary.sample.json if needed
 - Before each write, copies the previous file to data/_old/dictionary_YYYYMMDD_HHMMSS.json
 - Does not filter entry or category text
@@ -48,12 +50,31 @@ STATIC_FILES = {
     "/desktop/src-tauri/icons/icon.png": ("desktop/src-tauri/icons/icon.png", "image/png"),
 }
 
-# CORS preflight answer, same headers as the desktop app.
+# Sent, with Access-Control-Allow-Origin, only to the app's own origin. Same as the desktop app.
 CORS_HEADERS = (
-    ("Access-Control-Allow-Origin", "*"),
     ("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS"),
     ("Access-Control-Allow-Headers", "Content-Type"),
 )
+
+
+def check_access(hosts: list[str], origins: list[str], port: int) -> tuple[str | None, str | None]:
+    """Who may use the server. Returns (error, origin to echo in CORS); same rules as the desktop app.
+
+    - Exactly one Host, and it must be 127.0.0.1:<port> or localhost:<port> (case-insensitive),
+      <port> being the port the server is bound to. Blocks DNS rebinding.
+    - A request with Origin must come from http://127.0.0.1:<port> or http://localhost:<port>.
+      Browsers always send Origin on cross-site requests, so other web pages are refused.
+      "null" (sandboxed pages, file://) is refused too.
+    - No Origin (local scripts, curl): allowed, and no CORS headers are sent.
+    """
+    local = (f"127.0.0.1:{port}", f"localhost:{port}")
+    if len(hosts) != 1 or hosts[0].strip().lower() not in local:
+        return "forbidden host", None
+    if not origins:
+        return None, None
+    if len(origins) == 1 and origins[0].strip().lower() in tuple("http://" + a for a in local):
+        return None, origins[0].strip()
+    return "forbidden origin", None
 
 # Like the desktop app: an in-process save counter that starts at 1 and goes up by one per save.
 _revision = 1
@@ -278,6 +299,42 @@ def atomic_write(doc: dict) -> None:
 
 
 class Handler(BaseHTTPRequestHandler):
+    _cors_origin: str | None = None
+
+    def parse_request(self):
+        """Runs check_access before any do_* method; a refused request gets a JSON 403 and nothing else."""
+        self._cors_origin = None
+        if not super().parse_request():
+            return False
+        error, origin = check_access(
+            self.headers.get_all("Host") or [],
+            self.headers.get_all("Origin") or [],
+            self.server.server_address[1],
+        )
+        if error:
+            self.close_connection = True
+            # Read the body first: closing with unread bytes makes Windows reset the
+            # connection, and the client would see a reset instead of the 403.
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if 0 < length <= 20 * 1024 * 1024:
+                self.rfile.read(length)
+            self._err(403, error)
+            return False
+        self._cors_origin = origin
+        return True
+
+    def end_headers(self):
+        # Every response varies by Origin; only the app's own origin gets CORS headers.
+        self.send_header("Vary", "Origin")
+        if self._cors_origin:
+            self.send_header("Access-Control-Allow-Origin", self._cors_origin)
+            for name, value in CORS_HEADERS:
+                self.send_header(name, value)
+        super().end_headers()
+
     def log_message(self, fmt, *args):
         sys.stdout.write("[%s] %s\n" % (self.log_date_time_string(), fmt % args))
         sys.stdout.flush()
@@ -330,9 +387,8 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def do_OPTIONS(self):
+        # Any path; check_access has already refused foreign origins and end_headers adds CORS.
         self.send_response(204)
-        for name, value in CORS_HEADERS:
-            self.send_header(name, value)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", "0")
         self.end_headers()
