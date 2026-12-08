@@ -38,18 +38,38 @@ pub fn write_port_file(port: u16) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-pub fn bind_listener() -> Result<TcpListener, String> {
+/// First port tried. Local helpers find the app here (or via data/port.txt).
+pub const FIRST_PORT: u16 = 8765;
+/// Last port tried when the earlier ones are taken.
+pub const LAST_PORT: u16 = 8864;
+/// Ports never used even when free: 8766 belongs to a sibling local tool.
+pub const RESERVED_PORTS: &[u16] = &[8766];
+
+/// Ports tried in order: FIRST_PORT..=LAST_PORT without RESERVED_PORTS.
+fn candidate_ports() -> impl Iterator<Item = u16> {
+    (FIRST_PORT..=LAST_PORT).filter(|p| !RESERVED_PORTS.contains(p))
+}
+
+/// Calls `try_bind` on each candidate port in order and returns the first success.
+fn bind_first<T, E: std::fmt::Display>(
+    mut try_bind: impl FnMut(u16) -> Result<T, E>,
+) -> Result<(u16, T), String> {
     let mut last_err = "未知錯誤".to_string();
-    for port in 8765u16..8865 {
-        match TcpListener::bind(("127.0.0.1", port)) {
-            Ok(listener) => {
-                let _ = listener.set_nonblocking(false);
-                return Ok(listener);
-            }
+    for port in candidate_ports() {
+        match try_bind(port) {
+            Ok(bound) => return Ok((port, bound)),
             Err(e) => last_err = e.to_string(),
         }
     }
-    Err(format!("無法在 127.0.0.1:8765–8864 綁定：{last_err}"))
+    Err(format!(
+        "無法在 127.0.0.1:{FIRST_PORT}–{LAST_PORT}（略過 {RESERVED_PORTS:?}）綁定：{last_err}"
+    ))
+}
+
+pub fn bind_listener() -> Result<TcpListener, String> {
+    let (_, listener) = bind_first(|port| TcpListener::bind(("127.0.0.1", port)))?;
+    let _ = listener.set_nonblocking(false);
+    Ok(listener)
 }
 
 pub fn start_server() -> Result<u16, String> {
@@ -351,4 +371,68 @@ fn read_request(stream: &mut TcpStream) -> Result<(String, String, Vec<u8>, Vec<
     }
     body.truncate(content_length);
     Ok((method, path, body, headers))
+}
+
+#[cfg(test)]
+mod port_tests {
+    use super::*;
+
+    /// Simulates binding with `taken` ports already in use; records every port tried.
+    fn pick(taken: &[u16]) -> (Result<u16, String>, Vec<u16>) {
+        let mut tried = Vec::new();
+        let picked = bind_first(|port| {
+            tried.push(port);
+            if taken.contains(&port) {
+                Err("in use")
+            } else {
+                Ok(())
+            }
+        })
+        .map(|(port, _)| port);
+        (picked, tried)
+    }
+
+    #[test]
+    fn free_8765_is_used() {
+        assert_eq!(pick(&[]).0, Ok(8765));
+    }
+
+    #[test]
+    fn taken_8765_skips_8766_and_uses_8767() {
+        assert_eq!(pick(&[8765]).0, Ok(8767));
+    }
+
+    #[test]
+    fn taken_8765_and_8767_uses_8768() {
+        let (picked, tried) = pick(&[8765, 8767]);
+        assert_eq!(picked, Ok(8768));
+        assert_eq!(tried, vec![8765, 8767, 8768]);
+    }
+
+    #[test]
+    fn port_8766_is_never_tried_even_when_free() {
+        let everything_but_8766: Vec<u16> = (8765..=8864).filter(|p| *p != 8766).collect();
+        let (picked, tried) = pick(&everything_but_8766);
+        assert!(picked.is_err(), "must not fall back to 8766: {picked:?}");
+        assert!(!tried.contains(&8766));
+    }
+
+    #[test]
+    fn scan_stops_at_8864() {
+        let all: Vec<u16> = (8765..=8864).collect();
+        let (picked, tried) = pick(&all);
+        assert!(picked.is_err());
+        assert_eq!(tried.first(), Some(&8765));
+        assert_eq!(tried.last(), Some(&8864));
+        assert_eq!(tried.len(), 99);
+    }
+
+    #[test]
+    fn real_listener_never_lands_on_8766() {
+        // Binds for real on loopback; whatever is running locally, the result is not 8766.
+        let listener = bind_listener().expect("some port in range should be free");
+        let port = listener.local_addr().unwrap().port();
+        assert_ne!(port, 8766);
+        assert!((8765..=8864).contains(&port));
+    }
 }
