@@ -531,9 +531,23 @@ class LingeringServer(ThreadingHTTPServer):
     a response over ~64 KB, the filter sometimes drops the last partial block; the client then
     waits about 19 seconds and gets a connection reset. So after the response, wait (at most
     LINGER_SECONDS) for the client to close first, and only then close our side.
+
+    The wait runs on the request's own thread. socketserver also calls shutdown_request on the
+    accept thread when a request thread cannot start; that path closes at once, so the accept
+    loop never waits.
     """
 
-    def shutdown_request(self, request):
+    def process_request_thread(self, request, client_address):
+        try:
+            self.finish_request(request, client_address)
+        except Exception:
+            self.handle_error(request, client_address)
+        finally:
+            self.linger(request)
+            self.shutdown_request(request)
+
+    @staticmethod
+    def linger(request):
         deadline = time.monotonic() + LINGER_SECONDS
         try:
             while True:
@@ -545,7 +559,6 @@ class LingeringServer(ThreadingHTTPServer):
                     break
         except OSError:
             pass
-        self.close_request(request)
 
 
 def main():

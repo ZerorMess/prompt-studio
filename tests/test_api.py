@@ -147,8 +147,9 @@ def raw_get(path: str) -> tuple[socket.socket, bytes]:
             break
         buf += chunk
     head, _, body = buf.partition(b"\r\n\r\n")
-    length = next(int(line.split(b":", 1)[1]) for line in head.split(b"\r\n")
-                  if line.lower().startswith(b"content-length:"))
+    length = next((int(line.split(b":", 1)[1]) for line in head.split(b"\r\n")
+                   if line.lower().startswith(b"content-length:")), None)
+    assert length is not None, f"no Content-Length in {head!r}"
     while len(body) < length:
         chunk = s.recv(65536)
         if not chunk:
