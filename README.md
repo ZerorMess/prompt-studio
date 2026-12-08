@@ -129,6 +129,33 @@ print(json.load(urllib.request.urlopen(req)))
 
 Who may call the local API: requests must be addressed to `127.0.0.1:<port>` or `localhost:<port>` (the `Host` header), and a request that carries an `Origin` header must come from that same address. Scripts and `curl` send no `Origin` and work as shown above. Other web pages open in your browser get `403` and cannot read or change the dictionary.
 
+## Local API authentication
+
+The local API can also require a token, so that other programs on your computer cannot change the dictionary without it.
+
+- **Header.** Send `Authorization: Bearer <token>` with every `/api/` request. `/api/health` never needs it.
+- **Where the token is.** The `"token"` field of `config.local.json` in the data folder: `%APPDATA%\PromptStudio\config.local.json` for the desktop app (or the folder `PROMPT_STUDIO_ROOT` / `scripts\set-data-root.ps1` points to), and the folder that holds `serve.py` for the browser version. In every case it sits next to the `data` folder. The file is UTF-8 JSON without BOM. Treat the token as an opaque string. If the file or the token is missing, the app creates one at start (32 random bytes, base64url) and keeps every other field. An existing token is never replaced; to change it, edit the file and restart. `config.local.json` is listed in `.gitignore`: never commit or share it.
+- **Modes.** The optional `"auth_mode"` field in the same file:
+  - `off` (default when the field is missing): no token is checked.
+  - `warn`: requests without the right token still work, and each one is logged with the time, method, path, and whether the token was missing or wrong (never the token itself). The desktop app logs to `data\ui.log` in the data folder; `serve.py` prints to its console.
+  - `required`: requests without the right token get `401` with `{"ok":false,"error":"unauthorized"}`.
+
+  Any other value is treated as `required`, so a typo never turns the check off. The token and mode are read once at start: **restart the app after changing them.** Upgrading does not change the mode, so existing scripts keep working until you switch to `warn` or `required`.
+- **Health.** `GET /api/health` answers without a token and reports the current mode in `auth_mode`.
+- **Port.** The desktop app writes its port on the first line of `data\port.txt` in the data folder (it tries 8765 first). `serve.py` listens on `--port` (default 8765) and does not write `port.txt`.
+- **The UI** gets the token from the page the server sends it and adds the header itself; nothing to set up.
+
+[docs/api-token-example.ps1](docs/api-token-example.ps1) is a Windows PowerShell 5.1 example that reads both files and sends the token. In Python, add the header to the example above:
+
+```python
+import json, os, urllib.request
+root = os.path.join(os.environ["APPDATA"], "PromptStudio")  # or your moved data folder
+token = json.load(open(os.path.join(root, "config.local.json"), encoding="utf-8-sig"))["token"]
+port = open(os.path.join(root, "data", "port.txt"), encoding="utf-8").readline().strip()
+req = urllib.request.Request(f"http://127.0.0.1:{port}/api/data", headers={"Authorization": f"Bearer {token}"})
+doc = json.load(urllib.request.urlopen(req))
+```
+
 ## Usage notes
 
 - You can edit a tag's weight beside the chip. Copied text is written as `(tag:1.2)`.
@@ -146,6 +173,8 @@ Who may call the local API: requests must be addressed to `127.0.0.1:<port>` or 
 ## 繁體中文（簡要）
 
 本機提示詞字典與組詞工具，只綁在 `127.0.0.1`，詞庫留在你的電腦上。本機 API 只接受送到 `127.0.0.1:<port>`／`localhost:<port>` 的請求；帶 `Origin` 的請求必須來自同一位址，瀏覽器裡的其他網頁會收到 403。腳本和 `curl` 不帶 `Origin`，照常可用。
+
+本機 API 驗證：資料夾裡的 `config.local.json` 有 `"token"`（沒有就在啟動時自動產生，已有的不會換掉），腳本送 `Authorization: Bearer <token>`。`"auth_mode"` 可設 `off`（預設）、`warn`（照常放行但記錄）、`required`（沒帶對的 token 回 401）；其他值一律當 `required`。改完要重開程式。`/api/health` 不需要 token，並回報 `auth_mode`。詳見上方英文「Local API authentication」。`config.local.json` 不要提交或分享。
 
 - 瀏覽器：執行 `start.bat` 或 `py -3 serve.py`，再開 http://127.0.0.1:8765。不要直接雙擊 `index.html`。
 - 桌面版：在 `desktop\` 執行 `npm install` 後 `npm run build` 或 `npm run dev`。

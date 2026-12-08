@@ -2505,6 +2505,7 @@ name = "prompt-studio"
 version = "1.7.0"
 dependencies = [
  "chrono",
+ "getrandom 0.3.4",
  "serde",
  "serde_json",
  "tauri",
