@@ -334,9 +334,23 @@ function apiRoot() {
   return "";
 }
 
+// The local server writes its API token into <meta name="ps-token"> when it sends index.html.
+function apiToken() {
+  const meta = document.querySelector('meta[name="ps-token"]');
+  return (meta && meta.getAttribute("content")) || "";
+}
+
 async function apiFetch(path, options) {
-  const url = apiRoot() + path;
-  return fetch(url, Object.assign({ cache: "no-store" }, options || {}));
+  const root = apiRoot();
+  const opts = Object.assign({ cache: "no-store" }, options || {});
+  const token = apiToken();
+  // Only to the server that served this page; another API root never gets its token.
+  if (token && !root) {
+    const headers = new Headers(opts.headers || {});
+    headers.set("Authorization", "Bearer " + token);
+    opts.headers = headers;
+  }
+  return fetch(root + path, opts);
 }
 
 function reportError(err) {
@@ -3378,7 +3392,20 @@ function bindEvents() {
       }
       return;
     }
-    window.location.href = "/api/export";
+    // fetch, not a plain link: a navigation cannot carry the Authorization header.
+    try {
+      const res = await apiFetch("/api/export");
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const blob = await res.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "dictionary_export.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      setStatus("ok", tr("export.done"));
+    } catch (err) {
+      window.alert(tr("export.failed", { msg: err.message || err }));
+    }
   });
   $("btn-import").addEventListener("click", () => { hideMenus(); $("import-file").click(); });
   $("import-file").addEventListener("change", (ev) => {

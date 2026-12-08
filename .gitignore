@@ -32,3 +32,7 @@ Thumbs.db
 # per-install settings
 data/settings.json
 
+# local API token (and its temp files): never commit
+config.local.json
+config.local.json.*
+

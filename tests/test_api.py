@@ -9,8 +9,10 @@
 from __future__ import annotations
 
 import copy
+import html
 import json
 import os
+import re
 import socket
 import sys
 import time
@@ -31,6 +33,8 @@ def setUpModule():
     if not BASE:
         _server = harness.ServeInstance().start()
         BASE = _server.base
+    # Every request below carries the page's token, so the suite passes in any auth_mode.
+    harness.TOKEN = harness.page_token(BASE)
 
 
 def tearDownModule():
@@ -54,6 +58,13 @@ def assert_json_404(tc: unittest.TestCase, status, headers, raw, label):
     tc.assertEqual(status, 404, f"{label}: status {status}")
     tc.assertTrue((headers.get("Content-Type") or "").startswith("application/json"), f"{label}: not JSON")
     tc.assertEqual(json.loads(raw.decode("utf-8")), {"ok": False, "error": "not found"}, label)
+
+
+EMPTY_TOKEN_META = b'<meta name="ps-token" content="" />'
+
+
+def token_meta(token) -> bytes:
+    return f'<meta name="ps-token" content="{html.escape(token or "", quote=True)}" />'.encode("utf-8")
 
 
 class HealthTests(unittest.TestCase):
@@ -115,7 +126,7 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(raw, b"", path)
             self.assertEqual(headers.get("Access-Control-Allow-Origin"), origin, path)
             self.assertEqual(headers.get("Access-Control-Allow-Methods"), "GET, POST, PUT, OPTIONS", path)
-            self.assertEqual(headers.get("Access-Control-Allow-Headers"), "Content-Type", path)
+            self.assertEqual(headers.get("Access-Control-Allow-Headers"), "Content-Type, Authorization", path)
 
     def test_unknown_get_is_json_404(self):
         for path in ("/api/nope", "/nope", "/nope.html"):
@@ -220,6 +231,8 @@ PRIVATE_PATHS = (
     "/data/_old/",
     "/data/port.txt",
     "/data/settings.json",
+    "/config.local.json",
+    "/data/config.local.json",
     "/data/",
     "/_old/x",
     "/serve.py",
@@ -254,7 +267,11 @@ class StaticFileTests(unittest.TestCase):
             self.assertTrue((headers.get("Content-Type") or "").startswith(ctype), f"{path}: {headers.get('Content-Type')}")
             self.assertGreater(len(raw), 0, path)
             if TARGET == "serve":
-                self.assertEqual(raw, (harness.REPO / rel).read_bytes(), path)
+                expected = (harness.REPO / rel).read_bytes()
+                if rel == "index.html":
+                    # The only change: the server fills in the token for the page's own API calls.
+                    expected = expected.replace(EMPTY_TOKEN_META, token_meta(harness.TOKEN))
+                self.assertEqual(raw, expected, path)
 
     def test_query_string_is_ignored_for_ui_files(self):
         status, _, _ = harness.request(BASE, "GET", "/index.html?lang=en")
@@ -543,6 +560,266 @@ class AccessTests(unittest.TestCase):
             "Connection: close\r\n\r\n".encode()
         )
         self.assertEqual((status, payload), (404, {"ok": False, "error": "not found"}))
+
+
+UNAUTHORIZED = {"ok": False, "error": "unauthorized"}
+NO_TOKEN = {"Authorization": ""}  # harness.request sends no Authorization header at all
+NEW_TOKEN = re.compile(r"^[A-Za-z0-9_-]{43}$")  # 32 random bytes, base64url without padding
+AUTH_WARN = "auth warn:"  # log line: "auth warn: missing token GET /api/data" (or "wrong token")
+
+
+def bearer(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def call(base, method, path, headers, body=None):
+    status, hdrs, raw = harness.request(base, method, path, body, headers=headers, timeout=30)
+    return status, hdrs, (json.loads(raw.decode("utf-8")) if raw and raw[:1] in b"{[" else raw)
+
+
+class AuthTests(unittest.TestCase):
+    """Token behaviour of the server under test, in whatever auth_mode it runs.
+
+    The token lives in <data root>/config.local.json ("token"); clients send
+    "Authorization: Bearer <token>". /api/health never needs it and reports auth_mode.
+    Run against the desktop app once per mode to cover all three there.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        _, h = get("/api/health")
+        cls.mode = h.get("auth_mode")
+        cls.token = harness.TOKEN
+
+    def test_health_needs_no_token_and_reports_the_mode(self):
+        for headers in (NO_TOKEN, bearer("wrong")):
+            status, _, h = call(BASE, "GET", "/api/health", headers)
+            self.assertEqual(status, 200, headers)
+            self.assertIn(h.get("auth_mode"), ("off", "warn", "required"), headers)
+
+    def test_page_carries_the_token_from_the_local_config(self):
+        self.assertTrue(self.token, "index.html has no token")
+        root = os.environ.get("PROMPT_STUDIO_TEST_ROOT") or (str(_server.root) if _server else "")
+        if root:
+            raw = (Path(root) / harness.LOCAL_CONFIG).read_bytes()
+            self.assertEqual(json.loads(raw.decode("utf-8-sig"))["token"], self.token)
+
+    def test_missing_or_wrong_token_follows_the_mode(self):
+        _, doc = get("/api/data")
+        _, h0 = get("/api/health")
+        cases = {
+            "no token": NO_TOKEN,
+            "wrong token": bearer("x" * 43),
+            "token with another scheme": {"Authorization": f"Basic {self.token}"},
+            "token without scheme": {"Authorization": self.token},
+            "empty bearer": {"Authorization": "Bearer "},
+        }
+        for label, headers in cases.items():
+            for method, path, body in (("GET", "/api/data", None), ("POST", "/api/data", doc),
+                                       ("GET", "/api/settings", None), ("GET", "/api/export", None)):
+                status, _, payload = call(BASE, method, path, headers, body)
+                what = f"{label}: {method} {path} in {self.mode}"
+                if self.mode == "required":
+                    self.assertEqual((status, payload), (401, UNAUTHORIZED), what)
+                else:
+                    self.assertEqual(status, 200, what)
+        if self.mode == "required":
+            _, h1 = get("/api/health")
+            self.assertEqual(h1["revision"], h0["revision"], "a refused POST must not save")
+        root = os.environ.get("PROMPT_STUDIO_TEST_ROOT")
+        if self.mode == "warn" and root and TARGET == "desktop":
+            # The desktop app logs to <data root>/data/ui.log; serve.py to its console (AuthModeTests).
+            log = (Path(root) / "data" / "ui.log").read_text("utf-8", errors="replace")
+            self.assertIn(f"{AUTH_WARN} missing token POST /api/data", log)
+            self.assertIn(f"{AUTH_WARN} wrong token GET /api/data", log)
+            self.assertNotIn(self.token, log)
+
+    def test_right_token_always_works(self):
+        _, doc = get("/api/data")
+        for value in (f"Bearer {self.token}", f"bearer {self.token}", f"BEARER   {self.token}  "):
+            for method, path, body in (("GET", "/api/data", None), ("POST", "/api/data", doc)):
+                status, _, payload = call(BASE, method, path, {"Authorization": value}, body)
+                self.assertEqual(status, 200, f"{value!r} {method} {path}: {payload}")
+
+    def test_ui_files_and_preflight_need_no_token(self):
+        for path in ("/", "/index.html", "/app.js", "/i18n.js", "/styles.css"):
+            status, _, _ = call(BASE, "GET", path, NO_TOKEN)
+            self.assertEqual(status, 200, path)
+        origin = f"http://127.0.0.1:{urlparse(BASE).port}"
+        status, hdrs, _ = call(BASE, "OPTIONS", "/api/data", {"Origin": origin, "Authorization": ""})
+        self.assertEqual(status, 204)
+        self.assertIn("Authorization", hdrs.get("Access-Control-Allow-Headers") or "")
+
+    def test_host_and_origin_are_checked_before_the_token(self):
+        status, _, payload = call(BASE, "GET", "/api/data", {"Origin": "http://evil.example", "Authorization": ""})
+        self.assertEqual((status, payload), (403, FORBIDDEN_ORIGIN))
+        status, _, payload = call(BASE, "GET", "/api/data", {"Host": "evil.example", "Authorization": ""})
+        self.assertEqual((status, payload), (403, FORBIDDEN_HOST))
+
+    def test_the_app_origin_can_read_a_401(self):
+        if self.mode != "required":
+            self.skipTest("needs auth_mode required")
+        origin = f"http://127.0.0.1:{urlparse(BASE).port}"
+        status, hdrs, payload = call(BASE, "GET", "/api/data", {"Origin": origin, "Authorization": ""})
+        self.assertEqual((status, payload), (401, UNAUTHORIZED))
+        self.assertEqual(hdrs.get("Access-Control-Allow-Origin"), origin)
+
+
+TEST_TOKEN = "test-token-0123456789-abcdefghijklmnopqrstuv"
+
+
+def local_config_bytes(root: Path) -> bytes:
+    return (root / harness.LOCAL_CONFIG).read_bytes()
+
+
+@serve_only
+class TokenFileTests(unittest.TestCase):
+    """serve.py creates <its folder>/config.local.json on first start and never replaces a token."""
+
+    def start(self, local_config=None) -> harness.ServeInstance:
+        inst = harness.ServeInstance(local_config=local_config)
+        self.addCleanup(inst.cleanup)
+        return inst.start()
+
+    def test_missing_file_gets_a_new_token_that_survives_restarts(self):
+        inst = self.start()
+        raw = local_config_bytes(inst.root)
+        self.assertFalse(raw.startswith(b"\xef\xbb\xbf"), "written without BOM")
+        cfg = json.loads(raw.decode("utf-8"))
+        self.assertEqual(set(cfg), {"token"})
+        self.assertRegex(cfg["token"], NEW_TOKEN)
+        self.assertEqual(harness.page_token(inst.base), cfg["token"])
+        self.assertEqual(harness.get_json(inst.base, "/api/health")[1]["auth_mode"], "off")
+        inst.stop()
+        inst.port = harness.free_port()
+        inst.base = f"http://127.0.0.1:{inst.port}"
+        inst.start()
+        self.assertEqual(local_config_bytes(inst.root), raw)
+        self.assertEqual(harness.page_token(inst.base), cfg["token"])
+        self.assertEqual([p.name for p in inst.root.glob("config.local.json?*")], [], "no temp files left")
+
+    def test_existing_token_is_kept_and_the_file_untouched(self):
+        original = ('{\n  "note": "keep me",\n  "token": "' + TEST_TOKEN + '",\n  "auth_mode": "off"\n}\n').encode()
+        inst = self.start(original)
+        self.assertEqual(local_config_bytes(inst.root), original)
+        self.assertEqual(harness.page_token(inst.base), TEST_TOKEN)
+
+    def test_short_existing_token_is_still_kept(self):
+        inst = self.start({"token": "short"})
+        self.assertEqual(json.loads(local_config_bytes(inst.root))["token"], "short")
+        self.assertEqual(harness.page_token(inst.base), "short")
+
+    def test_file_with_a_bom_is_read(self):
+        original = b"\xef\xbb\xbf" + json.dumps({"token": TEST_TOKEN, "auth_mode": "warn"}).encode()
+        inst = self.start(original)
+        self.assertEqual(local_config_bytes(inst.root), original)
+        self.assertEqual(harness.page_token(inst.base), TEST_TOKEN)
+        self.assertEqual(harness.get_json(inst.base, "/api/health")[1]["auth_mode"], "warn")
+
+    def test_missing_or_unusable_token_is_added_and_other_fields_kept(self):
+        for start_with in ({"note": "keep me", "auth_mode": "warn", "nested": {"a": [1, "二"]}},
+                           {"note": "keep me", "token": ""},
+                           {"note": "keep me", "token": 12345}):
+            inst = self.start(start_with)
+            raw = local_config_bytes(inst.root)
+            self.assertFalse(raw.startswith(b"\xef\xbb\xbf"), start_with)
+            cfg = json.loads(raw.decode("utf-8"))
+            self.assertRegex(cfg.pop("token"), NEW_TOKEN, start_with)
+            expected = {k: v for k, v in start_with.items() if k != "token"}
+            self.assertEqual(cfg, expected, start_with)
+            self.assertEqual(list(cfg), list(expected), f"{start_with}: key order kept")
+
+    def test_broken_file_stops_the_start_and_is_left_alone(self):
+        for broken in (b'{"token": "abc", oops', b'["not", "an", "object"]'):
+            inst = harness.ServeInstance(local_config=broken)
+            self.addCleanup(inst.cleanup)
+            with self.assertRaises(RuntimeError, msg=broken):
+                inst.start(timeout=10)
+            self.assertEqual(local_config_bytes(inst.root), broken)
+            inst.stop()
+            self.assertIn("config.local.json", inst.log_path.read_text("utf-8", errors="replace"), broken)
+
+
+@serve_only
+class AuthModeTests(unittest.TestCase):
+    """auth_mode in config.local.json: off (default), warn (log and allow), required (401)."""
+
+    def start(self, **cfg) -> harness.ServeInstance:
+        inst = harness.ServeInstance(local_config={"token": TEST_TOKEN, **cfg})
+        self.addCleanup(inst.cleanup)
+        return inst.start()
+
+    def mode(self, inst) -> str:
+        return harness.get_json(inst.base, "/api/health")[1]["auth_mode"]
+
+    def run_cases(self, inst):
+        """Status of GET and POST /api/data with no, a wrong and the right token."""
+        _, _, doc = call(inst.base, "GET", "/api/data", bearer(TEST_TOKEN))
+        out = {}
+        for label, headers in (("none", NO_TOKEN), ("wrong", bearer("nope-" + "y" * 40)), ("right", bearer(TEST_TOKEN))):
+            for method, body in (("GET", None), ("POST", doc)):
+                out[f"{label} {method}"] = call(inst.base, method, "/api/data", headers, body)[0]
+        return out
+
+    def test_off_is_the_default_and_checks_nothing(self):
+        for cfg in ({}, {"auth_mode": "off"}):
+            inst = self.start(**cfg)
+            self.assertEqual(self.mode(inst), "off", cfg)
+            self.assertEqual(set(self.run_cases(inst).values()), {200}, cfg)
+            self.assertNotIn(AUTH_WARN, inst.log_path.read_text("utf-8"), cfg)
+
+    def test_warn_allows_and_logs_without_the_token(self):
+        inst = self.start(auth_mode="warn")
+        self.assertEqual(self.mode(inst), "warn")
+        self.assertEqual(set(self.run_cases(inst).values()), {200})
+        call(inst.base, "GET", "/api/health", NO_TOKEN)
+        log = inst.log_path.read_text("utf-8")
+        warns = [line for line in log.splitlines() if AUTH_WARN in line]
+        self.assertEqual(len(warns), 4, log)
+        self.assertEqual(sum("missing token GET /api/data" in w for w in warns), 1, log)
+        self.assertEqual(sum("missing token POST /api/data" in w for w in warns), 1, log)
+        self.assertEqual(sum("wrong token GET /api/data" in w for w in warns), 1, log)
+        self.assertEqual(sum("wrong token POST /api/data" in w for w in warns), 1, log)
+        self.assertNotIn(TEST_TOKEN, log)
+        self.assertNotIn("nope-", log)
+
+    def test_required_refuses_missing_and_wrong_tokens(self):
+        inst = self.start(auth_mode="required")
+        self.assertEqual(self.mode(inst), "required")
+        _, h0 = harness.get_json(inst.base, "/api/health")
+        cases = self.run_cases(inst)
+        self.assertEqual(cases, {"none GET": 401, "none POST": 401, "wrong GET": 401, "wrong POST": 401,
+                                 "right GET": 200, "right POST": 200})
+        _, h1 = harness.get_json(inst.base, "/api/health")
+        self.assertEqual(h1["revision"], h0["revision"] + 1, "only the POST with the right token saved")
+        status, _, payload = call(inst.base, "PUT", "/api/dictionary", NO_TOKEN, {"x": 1})
+        self.assertEqual((status, payload), (401, UNAUTHORIZED))
+        status, _, payload = call(inst.base, "GET", "/api/nope", NO_TOKEN)
+        self.assertEqual((status, payload), (401, UNAUTHORIZED), "unknown API paths need the token too")
+        status, _, _ = call(inst.base, "GET", "/", NO_TOKEN)
+        self.assertEqual(status, 200)
+        self.assertEqual(harness.page_token(inst.base), TEST_TOKEN)
+
+    def test_mode_is_read_case_insensitively(self):
+        for value, expected in (("Required", "required"), (" WARN ", "warn"), ("OFF", "off")):
+            self.assertEqual(self.mode(self.start(auth_mode=value)), expected, value)
+
+    def test_unknown_mode_fails_closed(self):
+        for value in ("requried", "", "on", True, 1):
+            inst = self.start(auth_mode=value)
+            self.assertEqual(self.mode(inst), "required", value)
+            self.assertEqual(call(inst.base, "GET", "/api/data", NO_TOKEN)[0], 401, value)
+
+    def test_mode_change_takes_effect_after_a_restart(self):
+        inst = self.start(auth_mode="off")
+        (inst.root / harness.LOCAL_CONFIG).write_text(
+            json.dumps({"token": TEST_TOKEN, "auth_mode": "required"}), encoding="utf-8")
+        self.assertEqual(self.mode(inst), "off")
+        inst.stop()
+        inst.port = harness.free_port()
+        inst.base = f"http://127.0.0.1:{inst.port}"
+        inst.start()
+        self.assertEqual(self.mode(inst), "required")
 
 
 if __name__ == "__main__":
