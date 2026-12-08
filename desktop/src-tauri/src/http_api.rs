@@ -404,7 +404,9 @@ mod port_tests {
 
     #[test]
     fn taken_8765_and_8767_uses_8768() {
-        assert_eq!(pick(&[8765, 8767]).0, Ok(8768));
+        let (picked, tried) = pick(&[8765, 8767]);
+        assert_eq!(picked, Ok(8768));
+        assert_eq!(tried, vec![8765, 8767, 8768]);
     }
 
     #[test]
@@ -417,9 +419,6 @@ mod port_tests {
 
     #[test]
     fn scan_stops_at_8864() {
-        let (picked, tried) = pick(&[8765, 8767]);
-        assert_eq!(picked, Ok(8768));
-        assert_eq!(tried, vec![8765, 8767, 8768]);
         let all: Vec<u16> = (8765..=8864).collect();
         let (picked, tried) = pick(&all);
         assert!(picked.is_err());
