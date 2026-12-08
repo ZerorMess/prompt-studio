@@ -32,11 +32,12 @@ impl AuthMode {
         }
     }
 
-    /// `off` when absent; `off`/`warn`/`required` case-insensitive. Anything else is `required`:
-    /// a mistyped security setting must not switch the check off.
+    /// `required` when absent; `off`/`warn`/`required` case-insensitive. Anything else is
+    /// `required` too: a mistyped security setting must not switch the check off. `"off"` is the
+    /// way out for users whose scripts do not send the token yet.
     fn from_config(config: &Map<String, Value>) -> AuthMode {
         match config.get("auth_mode") {
-            None => AuthMode::Off,
+            None => AuthMode::Required,
             Some(Value::String(s)) => match s.trim_matches(|c| c == ' ' || c == '\t').to_ascii_lowercase().as_str() {
                 "off" => AuthMode::Off,
                 "warn" => AuthMode::Warn,
@@ -60,8 +61,8 @@ pub enum Verdict {
     Allow,
     /// Allowed, but log it: no token or a wrong one (never log the token itself).
     Warn(&'static str),
-    /// Answer 401 `{"ok":false,"error":"unauthorized"}`.
-    Deny,
+    /// Answer 401 `{"ok":false,"error":"unauthorized"}`; `"missing"` or `"wrong"` for the log.
+    Deny(&'static str),
 }
 
 static AUTH: OnceLock<Auth> = OnceLock::new();
@@ -107,7 +108,7 @@ pub fn verdict(auth: &Auth, method: &str, path: &str, headers: &[(String, String
     };
     match auth.mode {
         AuthMode::Warn => Verdict::Warn(problem),
-        _ => Verdict::Deny,
+        _ => Verdict::Deny(problem),
     }
 }
 
@@ -306,7 +307,7 @@ mod tests {
         let dir = TempDir::new();
         let first = load_or_create(&dir.0).unwrap();
         assert!(is_new_token(&first.token));
-        assert_eq!(first.mode, AuthMode::Off);
+        assert_eq!(first.mode, AuthMode::Required, "a new file has no auth_mode: required");
         let bytes = fs::read(dir.file()).unwrap();
         assert!(!bytes.starts_with(&[0xef, 0xbb, 0xbf]));
         let on_disk: Value = serde_json::from_slice(&bytes).unwrap();
@@ -330,6 +331,19 @@ mod tests {
             assert_ne!(auth.mode, AuthMode::Off);
             assert_eq!(fs::read(dir.file()).unwrap(), original);
         }
+    }
+
+    #[test]
+    fn auth_mode_off_in_the_file_is_the_way_out() {
+        let dir = TempDir::new();
+        let original = br#"{"token":"my-own-token","auth_mode":"off"}"#.to_vec();
+        fs::write(dir.file(), &original).unwrap();
+        let auth = load_or_create(&dir.0).unwrap();
+        assert_eq!(auth.mode, AuthMode::Off);
+        assert_eq!(fs::read(dir.file()).unwrap(), original);
+        // A file that predates auth_mode (token only) now means required.
+        fs::write(dir.file(), br#"{"token":"my-own-token"}"#).unwrap();
+        assert_eq!(load_or_create(&dir.0).unwrap().mode, AuthMode::Required);
     }
 
     #[test]
@@ -372,7 +386,11 @@ mod tests {
             m.insert("auth_mode".into(), v);
             AuthMode::from_config(&m)
         };
-        assert_eq!(AuthMode::from_config(&Map::new()), AuthMode::Off);
+        assert_eq!(AuthMode::from_config(&Map::new()), AuthMode::Required);
+        let mut other_fields = Map::new();
+        other_fields.insert("token".into(), json!("t"));
+        other_fields.insert("note".into(), json!("off"));
+        assert_eq!(AuthMode::from_config(&other_fields), AuthMode::Required);
         assert_eq!(mode(json!("off")), AuthMode::Off);
         assert_eq!(mode(json!("OFF")), AuthMode::Off);
         assert_eq!(mode(json!(" WARN ")), AuthMode::Warn);
@@ -410,7 +428,7 @@ mod tests {
         }
         let missing: &[&[(&str, &str)]] = &[&[], &[("authorization", "")], &[("authorization", "  ")]];
         for hdrs in missing {
-            assert_eq!(get(&req, "/api/data", hdrs), Verdict::Deny, "{hdrs:?}");
+            assert_eq!(get(&req, "/api/data", hdrs), Verdict::Deny("missing"), "{hdrs:?}");
             assert_eq!(get(&warn, "/api/data", hdrs), Verdict::Warn("missing"), "{hdrs:?}");
             assert_eq!(get(&off, "/api/data", hdrs), Verdict::Allow, "{hdrs:?}");
         }
@@ -423,7 +441,7 @@ mod tests {
             &[("authorization", right.as_str()), ("authorization", right.as_str())],
         ];
         for hdrs in wrong {
-            assert_eq!(get(&req, "/api/data", hdrs), Verdict::Deny, "{hdrs:?}");
+            assert_eq!(get(&req, "/api/data", hdrs), Verdict::Deny("wrong"), "{hdrs:?}");
             assert_eq!(get(&warn, "/api/data", hdrs), Verdict::Warn("wrong"), "{hdrs:?}");
             assert_eq!(get(&off, "/api/data", hdrs), Verdict::Allow, "{hdrs:?}");
         }
@@ -434,9 +452,9 @@ mod tests {
         assert_eq!(verdict(&req, "OPTIONS", "/api/data", &[]), Verdict::Allow);
         // Every other API path does, known or not.
         for path in ["/api/data", "/api/dictionary", "/api/export", "/api/log", "/api/settings", "/api/nope", "/api/health/"] {
-            assert_eq!(get(&req, path, &[]), Verdict::Deny, "{path}");
+            assert_eq!(get(&req, path, &[]), Verdict::Deny("missing"), "{path}");
         }
-        assert_eq!(verdict(&req, "POST", "/api/data", &[]), Verdict::Deny);
+        assert_eq!(verdict(&req, "POST", "/api/data", &[]), Verdict::Deny("missing"));
     }
 
     #[test]

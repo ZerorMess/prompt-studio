@@ -116,31 +116,47 @@ Entries added in the UI get `source` set to `user`.
 
 Helpers adding templates through the local API can set these fields directly. `POST /api/data` takes the whole document (ids that are left out are archived, never deleted), so read it first, append, and post it back:
 
+The local API requires a token by default (see [Local API authentication](#local-api-authentication)); `api()` below adds it:
+
 ```python
-import json, urllib.request
-base = "http://127.0.0.1:8765/api/data"
-doc = json.load(urllib.request.urlopen(base))
+import json, os, urllib.request
+root = os.path.join(os.environ["APPDATA"], "PromptStudio")  # or your moved data folder
+token = json.load(open(os.path.join(root, "config.local.json"), encoding="utf-8-sig"))["token"]
+base = "http://127.0.0.1:8765/api/data"  # the port is on the first line of data\port.txt
+def api(data=None):
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    return json.load(urllib.request.urlopen(urllib.request.Request(base, data, headers)))
+doc = api()
 doc["templates"].append({"id": "t_example_new", "name": "Example", "positive": ["tag a"], "negative": [],
                          "notes": "", "source": "assistant", "group": "My project", "favorite": False})
 # omit `order` so the new item appears at the top of Custom sort
-req = urllib.request.Request(base, json.dumps(doc).encode("utf-8"), {"Content-Type": "application/json"})
-print(json.load(urllib.request.urlopen(req)))
+print(api(json.dumps(doc).encode("utf-8")))
 ```
 
-Who may call the local API: requests must be addressed to `127.0.0.1:<port>` or `localhost:<port>` (the `Host` header), and a request that carries an `Origin` header must come from that same address. Scripts and `curl` send no `Origin` and work as shown above. Other web pages open in your browser get `403` and cannot read or change the dictionary.
+Who may call the local API: requests must be addressed to `127.0.0.1:<port>` or `localhost:<port>` (the `Host` header), and a request that carries an `Origin` header must come from that same address. Scripts and `curl` send no `Origin` and are not affected by this check. Other web pages open in your browser get `403` and cannot read or change the dictionary.
 
 ## Local API authentication
 
-The local API can also require a token, so that other programs on your computer cannot change the dictionary without it.
+The local API requires a token, so that other programs on your computer cannot read or change the dictionary without it. **This is the default**: a script that does not send the token gets `401`. Update your scripts first (see below); if you need more time, switch the check off for now with `"auth_mode": "off"`.
 
 - **Header.** Send `Authorization: Bearer <token>` with every `/api/` request. `/api/health` never needs it.
 - **Where the token is.** The `"token"` field of `config.local.json` in the data folder: `%APPDATA%\PromptStudio\config.local.json` for the desktop app (or the folder `PROMPT_STUDIO_ROOT` / `scripts\set-data-root.ps1` points to), and the folder that holds `serve.py` for the browser version. In every case it sits next to the `data` folder. The file is UTF-8 JSON without BOM. Treat the token as an opaque string. If the file or the token is missing, the app creates one at start (32 random bytes, base64url) and keeps every other field. An existing token is never replaced; to change it, edit the file and restart. `config.local.json` is listed in `.gitignore`: never commit or share it.
 - **Modes.** The optional `"auth_mode"` field in the same file:
-  - `off` (default when the field is missing): no token is checked.
+  - `required` (default when the field is missing): requests without the right token get `401` with `{"ok":false,"error":"unauthorized"}`. Each refusal is logged with the time, method, path, and whether the token was missing or wrong (never the token itself): the desktop app writes at most one such line every 10 seconds to `data\ui.log`; `serve.py` prints every one to its console.
   - `warn`: requests without the right token still work, and each one is logged with the time, method, path, and whether the token was missing or wrong (never the token itself). The desktop app logs to `data\ui.log` in the data folder; `serve.py` prints to its console.
-  - `required`: requests without the right token get `401` with `{"ok":false,"error":"unauthorized"}`.
+  - `off`: no token is checked. This is the way out while your scripts do not send the token yet.
 
-  Any other value is treated as `required`, so a typo never turns the check off. The token and mode are read once at start: **restart the app after changing them.** Upgrading does not change the mode, so existing scripts keep working until you switch to `warn` or `required`.
+  Any other value is treated as `required`, so a typo never turns the check off. The token and mode are read once at start: **restart the app after changing them** (close the desktop app and start it again; stop `serve.py` with Ctrl+C and start it again). `GET /api/health` shows which mode is running.
+- **Going back to `off` or `warn` for now.** Open `config.local.json` in a text editor that saves UTF-8 (Notepad does), add the field next to the token, save, and restart the app:
+
+  ```json
+  {
+    "token": "keep the value that is already there",
+    "auth_mode": "off"
+  }
+  ```
+
+  Use `"warn"` instead of `"off"` to keep everything working while you find the scripts that still lack the token: they show up as `auth warn` lines in the log. Remove the field (or set `"required"`) and restart once they are fixed.
 - **Health.** `GET /api/health` answers without a token and reports the current mode in `auth_mode`.
 - **Port.** The desktop app writes its port on the first line of `data\port.txt` in the data folder (it tries 8765 first). `serve.py` listens on `--port` (default 8765) and does not write `port.txt`.
 - **The UI** gets the token from the page the server sends it and adds the header itself; nothing to set up.
@@ -174,7 +190,7 @@ doc = json.load(urllib.request.urlopen(req))
 
 本機提示詞字典與組詞工具，只綁在 `127.0.0.1`，詞庫留在你的電腦上。本機 API 只接受送到 `127.0.0.1:<port>`／`localhost:<port>` 的請求；帶 `Origin` 的請求必須來自同一位址，瀏覽器裡的其他網頁會收到 403。腳本和 `curl` 不帶 `Origin`，照常可用。
 
-本機 API 驗證：資料夾裡的 `config.local.json` 有 `"token"`（沒有就在啟動時自動產生，已有的不會換掉），腳本送 `Authorization: Bearer <token>`。`"auth_mode"` 可設 `off`（預設）、`warn`（照常放行但記錄）、`required`（沒帶對的 token 回 401）；其他值一律當 `required`。改完要重開程式。`/api/health` 不需要 token，並回報 `auth_mode`。詳見上方英文「Local API authentication」。`config.local.json` 不要提交或分享。
+本機 API 驗證：資料夾裡的 `config.local.json` 有 `"token"`（沒有就在啟動時自動產生，已有的不會換掉），腳本送 `Authorization: Bearer <token>`。**預設強制**：沒有 `"auth_mode"` 就是 `required`（沒帶對的 token 回 401，並記錄在 `data\ui.log` 或 `serve.py` 主控台，不記 token）。腳本還沒改好的話，可以暫時在 `config.local.json` 加 `"auth_mode": "off"`（不檢查）或 `"warn"`（照常放行但記錄），存檔後**重開程式**才生效。其他值一律當 `required`。`/api/health` 不需要 token，並回報 `auth_mode`。詳見上方英文「Local API authentication」。`config.local.json` 不要提交或分享。
 
 - 瀏覽器：執行 `start.bat` 或 `py -3 serve.py`，再開 http://127.0.0.1:8765。不要直接雙擊 `index.html`。
 - 桌面版：在 `desktop\` 執行 `npm install` 後 `npm run build` 或 `npm run dev`。

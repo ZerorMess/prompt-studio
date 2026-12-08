@@ -157,10 +157,11 @@ def _usable_token(token) -> bool:
 
 
 def auth_mode_of(data: dict) -> str:
-    """off (the default when absent), warn or required, case-insensitive.
-    Any other value means required: a mistyped security setting must not switch checks off."""
+    """required (the default when absent), off or warn, case-insensitive.
+    Any other value means required too: a mistyped security setting must not switch checks off.
+    "off" is the way out for users whose scripts do not send the token yet."""
     if "auth_mode" not in data:
-        return "off"
+        return "required"
     value = data["auth_mode"]
     if isinstance(value, str) and value.strip(" \t").lower() in AUTH_MODES:
         return value.strip(" \t").lower()
@@ -476,6 +477,9 @@ class Handler(BaseHTTPRequestHandler):
             sys.stdout.write(f"[{self.log_date_time_string()}] auth warn: {problem} token {self.command} {path}\n")
             sys.stdout.flush()
         elif problem:
+            sys.stdout.write(f"[{self.log_date_time_string()}] auth denied: {problem} token {self.command} {path}"
+                             " (auth_mode=required)\n")
+            sys.stdout.flush()
             self._refuse(401, "unauthorized")  # CORS headers stay, so the app's page can read it
             return False
         return True
@@ -734,6 +738,8 @@ def main():
     if source == SAMPLE_FILE:
         print(f"  （尚未有 dictionary.json，目前使用範例詞庫；第一次儲存會寫入 {DATA_FILE}）")
     print(f"  本機 API 驗證：auth_mode={AUTH_MODE}（token 在 {LOCAL_CONFIG}）")
+    if AUTH_MODE == "required":
+        print('  腳本要帶 Authorization: Bearer <token>；暫時關掉驗證：在上面的檔案設 "auth_mode": "off" 再重開')
     print("  結束請按 Ctrl+C")
     print(flush=True)
     try:

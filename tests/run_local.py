@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -27,6 +28,7 @@ UI_TESTS = (
     "uitest_tpl_append.py",
     "uitest_builder_scroll.py",
     "uitest_sequencer.py",
+    "uitest_auth_required.py",
 )
 
 
@@ -54,9 +56,16 @@ def run_ui(shots: Path) -> dict[str, str]:
     print(f"== UI tests with {browser}", flush=True)
     for name in UI_TESTS:
         # A fresh server and sample dictionary per script: some scripts save data.
+        # No auth_mode in config.local.json: the default, required. The page must still work.
         with harness.ServeInstance() as inst:
             started = time.time()
-            print(f"-- {name} ({inst.base})", flush=True)
+            mode = harness.request(inst.base, "GET", "/api/health")
+            mode = json.loads(mode[2].decode("utf-8")).get("auth_mode")
+            print(f"-- {name} ({inst.base}, auth_mode={mode})", flush=True)
+            if mode != "required":
+                results[name] = f"FAIL (auth_mode {mode!r}, expected the default 'required')"
+                print(f"-- {name}: {results[name]}", flush=True)
+                continue
             try:
                 proc = subprocess.run(
                     [sys.executable, str(HERE / "ui" / name), "--base", inst.base, "--shots", str(shots)],
