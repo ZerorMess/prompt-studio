@@ -3,7 +3,8 @@
 """Prompt Studio local server (Python standard library only).
 
 Binds to http://127.0.0.1:8765 by default (override with --port or PROMPT_STUDIO_PORT).
-- Serves the static UI
+- Serves only the UI files the desktop app embeds (everything else is a JSON 404)
+- Answers like the desktop app's local API (desktop/src-tauri/src/http_api.rs is the reference)
 - Reads and writes data/dictionary.json; falls back to data/dictionary.sample.json if needed
 - Before each write, copies the previous file to data/_old/dictionary_YYYYMMDD_HHMMSS.json
 - Does not filter entry or category text
@@ -16,9 +17,10 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import uuid
 from datetime import datetime
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -34,6 +36,39 @@ SAMPLE_FILE = DATA / "dictionary.sample.json"
 OLD_DIR = DATA / "_old"
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
+
+# The only files served over HTTP: the same set the desktop app embeds in its exe.
+# Matched against the raw request path, so encoded or dotted variants never reach the disk.
+STATIC_FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/i18n.js": ("i18n.js", "text/javascript; charset=utf-8"),
+    "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+    "/desktop/src-tauri/icons/icon.png": ("desktop/src-tauri/icons/icon.png", "image/png"),
+}
+
+# CORS preflight answer, same headers as the desktop app.
+CORS_HEADERS = (
+    ("Access-Control-Allow-Origin", "*"),
+    ("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS"),
+    ("Access-Control-Allow-Headers", "Content-Type"),
+)
+
+# Like the desktop app: an in-process save counter that starts at 1 and goes up by one per save.
+_revision = 1
+_revision_lock = threading.Lock()
+
+
+def current_revision() -> int:
+    with _revision_lock:
+        return _revision
+
+
+def bump_revision() -> None:
+    global _revision
+    with _revision_lock:
+        _revision += 1
 
 COLLECTIONS = ("categories", "subcategories", "entries", "templates", "characters", "sequences")
 PREFIX = {
@@ -242,10 +277,7 @@ def atomic_write(doc: dict) -> None:
         raise
 
 
-class Handler(SimpleHTTPRequestHandler):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=str(ROOT), **kwargs)
-
+class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stdout.write("[%s] %s\n" % (self.log_date_time_string(), fmt % args))
         sys.stdout.flush()
@@ -261,6 +293,49 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _err(self, status, msg):
         self._json({"ok": False, "error": msg}, status)
+
+    def send_error(self, code, message=None, explain=None):
+        """JSON instead of the stock HTML error page. Unsupported methods (501) answer 404 like the desktop app."""
+        if code in (404, 501):
+            code, message = 404, "not found"
+        body = json.dumps({"ok": False, "error": message or self.responses.get(code, ("error",))[0]},
+                          ensure_ascii=False, indent=2).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        if self.command == "HEAD" or code < 200 or code in (204, 304):
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _static(self, path) -> bool:
+        spec = STATIC_FILES.get(path)
+        if spec is None:
+            return False
+        rel, ctype = spec
+        try:
+            body = (ROOT / rel).read_bytes()
+        except OSError:
+            return False
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return True
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        for name, value in CORS_HEADERS:
+            self.send_header(name, value)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _read_json(self):
         length = int(self.headers.get("Content-Length") or 0)
@@ -299,16 +374,30 @@ class Handler(SimpleHTTPRequestHandler):
             self._json(load_settings())
             return
         if path == "/api/health":
-            # `updated` lets the UI notice edits made by other tools (live reload)
+            # `updated` lets the UI notice edits made by other tools (live reload).
+            # entries / revision / port match the desktop app's health answer.
             try:
                 rev = DATA_FILE.stat().st_mtime_ns if DATA_FILE.exists() else 0
             except OSError:
                 rev = 0
-            self._json({"ok": True, "updated": str(rev)})
+            try:
+                entries = load().get("entries")
+                entries = len(entries) if isinstance(entries, list) else 0
+            except Exception:
+                entries = 0
+            self._json(
+                {
+                    "ok": True,
+                    "updated": str(rev),
+                    "entries": entries,
+                    "revision": current_revision(),
+                    "port": self.server.server_address[1],
+                }
+            )
             return
-        if path == "/":
-            self.path = "/index.html"
-        return SimpleHTTPRequestHandler.do_GET(self)
+        if self._static(self.path.split("?", 1)[0]):
+            return
+        self._err(404, "not found")
 
     def do_POST(self):
         path = urlparse(self.path).path
@@ -335,6 +424,7 @@ class Handler(SimpleHTTPRequestHandler):
                 doc = normalize_document(incoming, old)
                 backup_path = backup()
                 atomic_write(doc)
+                bump_revision()
                 self._json(
                     {
                         "ok": True,
