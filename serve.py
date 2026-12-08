@@ -20,6 +20,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -518,6 +519,48 @@ class Handler(BaseHTTPRequestHandler):
         self.do_POST()
 
 
+# How long to wait for the client to close first. See LingeringServer.
+LINGER_SECONDS = 1.0
+
+
+class LingeringServer(ThreadingHTTPServer):
+    """Lingering close, same as the desktop app.
+
+    Some Windows machines run an HTTP-inspecting network filter (seen with an antivirus web
+    shield) that also watches 127.0.0.1. When the server sends FIN right behind the last bytes of
+    a response over ~64 KB, the filter sometimes drops the last partial block; the client then
+    waits about 19 seconds and gets a connection reset. So after the response, wait (at most
+    LINGER_SECONDS) for the client to close first, and only then close our side.
+
+    The wait runs on the request's own thread. socketserver also calls shutdown_request on the
+    accept thread when a request thread cannot start; that path closes at once, so the accept
+    loop never waits.
+    """
+
+    def process_request_thread(self, request, client_address):
+        try:
+            self.finish_request(request, client_address)
+        except Exception:
+            self.handle_error(request, client_address)
+        finally:
+            self.linger(request)
+            self.shutdown_request(request)
+
+    @staticmethod
+    def linger(request):
+        deadline = time.monotonic() + LINGER_SECONDS
+        try:
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                request.settimeout(left)
+                if not request.recv(4096):
+                    break
+        except OSError:
+            pass
+
+
 def main():
     DATA.mkdir(parents=True, exist_ok=True)
     OLD_DIR.mkdir(parents=True, exist_ok=True)
@@ -526,7 +569,7 @@ def main():
         sys.exit(1)
     port = resolve_port()
     source = dictionary_path()
-    server = ThreadingHTTPServer((HOST, port), Handler)
+    server = LingeringServer((HOST, port), Handler)
     print(flush=True)
     print("  提示詞工作室已啟動")
     print(f"  請用瀏覽器開啟  http://{HOST}:{port}")
