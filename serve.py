@@ -33,10 +33,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-try:
-    sys.stdout.reconfigure(line_buffering=True)
-except Exception:
-    pass
+# A console that cannot show Chinese (cp932, cp437, ...) prints "?" instead of
+# raising UnicodeEncodeError from a startup message or a log line.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(line_buffering=True, errors="replace")
+    except Exception:
+        pass
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
