@@ -1,6 +1,7 @@
 # Prompt Studio local API with a token: Windows PowerShell 5.1 (also runs in PowerShell 7).
 # Reads the token from config.local.json and the port from data\port.txt, then reads the
 # dictionary. With -SaveBack it also posts the document back (a save makes a backup in data\_old).
+# Works in every auth_mode, including the default "required".
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File api-token-example.ps1 [-Root <data folder>] [-SaveBack]
 #
@@ -42,7 +43,17 @@ $headers = @{ Authorization = "Bearer $token" }
 $health = Invoke-RestMethod -Uri "$base/api/health" -UseBasicParsing
 Write-Host "health: ok=$($health.ok) auth_mode=$($health.auth_mode) entries=$($health.entries)"
 
-$doc = Invoke-RestMethod -Uri "$base/api/data" -Headers $headers -UseBasicParsing
+try {
+    $doc = Invoke-RestMethod -Uri "$base/api/data" -Headers $headers -UseBasicParsing
+} catch {
+    $response = $_.Exception.Response
+    if ($response -and [int]$response.StatusCode -eq 401) {
+        # auth_mode "required" (the default) refused the token: it is not the one the app loaded.
+        throw "401 unauthorized: the token in $(Join-Path $Root 'config.local.json') was not accepted. " +
+            "Check that -Root is the app's data folder; after editing the file, restart the app."
+    }
+    throw
+}
 Write-Host "read: $(@($doc.entries).Count) entries, $(@($doc.templates).Count) templates"
 if (-not $SaveBack) { return }
 

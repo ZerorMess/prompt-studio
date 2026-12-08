@@ -101,6 +101,23 @@ pub fn start_server() -> Result<u16, String> {
     Ok(port)
 }
 
+/// A script that keeps polling without the token must not grow ui.log without end, so refused
+/// requests are logged at most once per this interval (never with the token itself).
+const DENY_LOG_EVERY: Duration = Duration::from_secs(10);
+
+fn deny_log_due() -> bool {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    match *last {
+        Some(t) if now.duration_since(t) < DENY_LOG_EVERY => false,
+        _ => {
+            *last = Some(now);
+            true
+        }
+    }
+}
+
 fn append_log(line: &str) -> Result<(), String> {
     let path = studio_root()?.join("data").join("ui.log");
     let ts = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S");
@@ -212,7 +229,15 @@ fn handle_client(mut stream: &mut TcpStream) -> Result<(), String> {
         Verdict::Warn(problem) => {
             let _ = append_log(&format!("auth warn: {problem} token {method} {path_only}"));
         }
-        Verdict::Deny => return send_json(&mut stream, 401, &json!({"ok": false, "error": "unauthorized"})),
+        Verdict::Deny(problem) => {
+            if deny_log_due() {
+                let _ = append_log(&format!(
+                    "auth denied: {problem} token {method} {path_only} (auth_mode=required; at most one such line per {}s)",
+                    DENY_LOG_EVERY.as_secs()
+                ));
+            }
+            return send_json(&mut stream, 401, &json!({"ok": false, "error": "unauthorized"}));
+        }
     }
 
     if method == "OPTIONS" {

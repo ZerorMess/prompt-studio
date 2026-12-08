@@ -103,8 +103,12 @@ class HealthTests(unittest.TestCase):
         try:
             _, h = harness.get_json(inst.base, "/api/health")
             self.assertEqual(h["revision"], 1)
-            _, doc = harness.get_json(inst.base, "/api/data")
-            harness.post_json(inst.base, "/api/data", doc)
+            # This instance has its own token (and the default auth_mode, required).
+            own = {"Authorization": f"Bearer {harness.page_token(inst.base)}"}
+            status, _, raw = harness.request(inst.base, "GET", "/api/data", headers=own)
+            self.assertEqual(status, 200)
+            status, _, _ = harness.request(inst.base, "POST", "/api/data", raw, headers=own)
+            self.assertEqual(status, 200)
             _, h = harness.get_json(inst.base, "/api/health")
             self.assertEqual(h["revision"], 2)
             inst.stop()
@@ -565,6 +569,7 @@ class AccessTests(unittest.TestCase):
 UNAUTHORIZED = {"ok": False, "error": "unauthorized"}
 NO_TOKEN = {"Authorization": ""}  # harness.request sends no Authorization header at all
 NEW_TOKEN = re.compile(r"^[A-Za-z0-9_-]{43}$")  # 32 random bytes, base64url without padding
+AUTH_DENIED = "auth denied:"  # log line when required refuses: "auth denied: missing token GET /api/data"
 AUTH_WARN = "auth warn:"  # log line: "auth warn: missing token GET /api/data" (or "wrong token")
 
 
@@ -633,6 +638,11 @@ class AuthTests(unittest.TestCase):
             self.assertIn(f"{AUTH_WARN} missing token POST /api/data", log)
             self.assertIn(f"{AUTH_WARN} wrong token GET /api/data", log)
             self.assertNotIn(self.token, log)
+        if self.mode == "required" and root and TARGET == "desktop":
+            # Refusals are logged too, at most one line per 10 s, never with the token.
+            log = (Path(root) / "data" / "ui.log").read_text("utf-8", errors="replace")
+            self.assertIn(AUTH_DENIED, log)
+            self.assertNotIn(self.token, log)
 
     def test_right_token_always_works(self):
         _, doc = get("/api/data")
@@ -689,7 +699,8 @@ class TokenFileTests(unittest.TestCase):
         self.assertEqual(set(cfg), {"token"})
         self.assertRegex(cfg["token"], NEW_TOKEN)
         self.assertEqual(harness.page_token(inst.base), cfg["token"])
-        self.assertEqual(harness.get_json(inst.base, "/api/health")[1]["auth_mode"], "off")
+        self.assertEqual(harness.get_json(inst.base, "/api/health")[1]["auth_mode"], "required",
+                         "a new file has no auth_mode: the default is required")
         inst.stop()
         inst.port = harness.free_port()
         inst.base = f"http://127.0.0.1:{inst.port}"
@@ -742,7 +753,7 @@ class TokenFileTests(unittest.TestCase):
 
 @serve_only
 class AuthModeTests(unittest.TestCase):
-    """auth_mode in config.local.json: off (default), warn (log and allow), required (401)."""
+    """auth_mode in config.local.json: required (default, 401), warn (log and allow), off (way out)."""
 
     def start(self, **cfg) -> harness.ServeInstance:
         inst = harness.ServeInstance(local_config={"token": TEST_TOKEN, **cfg})
@@ -761,12 +772,23 @@ class AuthModeTests(unittest.TestCase):
                 out[f"{label} {method}"] = call(inst.base, method, "/api/data", headers, body)[0]
         return out
 
-    def test_off_is_the_default_and_checks_nothing(self):
-        for cfg in ({}, {"auth_mode": "off"}):
-            inst = self.start(**cfg)
-            self.assertEqual(self.mode(inst), "off", cfg)
-            self.assertEqual(set(self.run_cases(inst).values()), {200}, cfg)
-            self.assertNotIn(AUTH_WARN, inst.log_path.read_text("utf-8"), cfg)
+    def test_required_is_the_default(self):
+        inst = self.start()
+        self.assertEqual(self.mode(inst), "required")
+        self.assertEqual(self.run_cases(inst), {"none GET": 401, "none POST": 401, "wrong GET": 401,
+                                                "wrong POST": 401, "right GET": 200, "right POST": 200})
+        self.assertEqual(harness.page_token(inst.base), TEST_TOKEN, "the page still gets the token")
+        log = inst.log_path.read_text("utf-8")
+        self.assertIn("auth_mode=required", log)
+        self.assertIn('"auth_mode": "off"', log, "the start-up message names the way out")
+
+    def test_off_is_the_way_out_and_checks_nothing(self):
+        inst = self.start(auth_mode="off")
+        self.assertEqual(self.mode(inst), "off")
+        self.assertEqual(set(self.run_cases(inst).values()), {200})
+        log = inst.log_path.read_text("utf-8")
+        self.assertNotIn(AUTH_WARN, log)
+        self.assertNotIn(AUTH_DENIED, log)
 
     def test_warn_allows_and_logs_without_the_token(self):
         inst = self.start(auth_mode="warn")
@@ -799,6 +821,11 @@ class AuthModeTests(unittest.TestCase):
         status, _, _ = call(inst.base, "GET", "/", NO_TOKEN)
         self.assertEqual(status, 200)
         self.assertEqual(harness.page_token(inst.base), TEST_TOKEN)
+        log = inst.log_path.read_text("utf-8")
+        self.assertIn(f"{AUTH_DENIED} missing token GET /api/data", log)
+        self.assertIn(f"{AUTH_DENIED} wrong token POST /api/data", log)
+        self.assertNotIn(TEST_TOKEN, log)
+        self.assertNotIn("nope-", log)
 
     def test_mode_is_read_case_insensitively(self):
         for value, expected in (("Required", "required"), (" WARN ", "warn"), ("OFF", "off")):

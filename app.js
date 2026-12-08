@@ -574,7 +574,7 @@ async function loadData() {
       state.data = normalizeData(await res.json());
       return;
     }
-    lastErr = new Error(tr("err.loadHttp", { status: res.status }));
+    lastErr = new Error(res.status === 401 ? tr("err.unauthorized") : tr("err.loadHttp", { status: res.status }));
   } catch (err) {
     lastErr = err;
   }
@@ -608,6 +608,7 @@ async function saveNow() {
       });
       out = await res.json();
       if (res.ok && out && out.ok) saved = true;
+      else if (res.status === 401) lastSaveErr = tr("err.unauthorized");
       else lastSaveErr = (out && out.error) || ("HTTP " + res.status);
     } catch (err) {
       lastSaveErr = err.message || String(err);
@@ -3168,6 +3169,7 @@ async function importJsonFile(file) {
         headers: { "Content-Type": "application/json; charset=utf-8" },
         body: JSON.stringify(incoming),
       });
+      if (res.status === 401) throw new Error(tr("err.unauthorized"));
       out = await res.json();
       if (!res.ok || !out.ok) throw new Error(out.error || tr("import.failed"));
     }
@@ -3395,6 +3397,7 @@ function bindEvents() {
     // fetch, not a plain link: a navigation cannot carry the Authorization header.
     try {
       const res = await apiFetch("/api/export");
+      if (res.status === 401) throw new Error(tr("err.unauthorized"));
       if (!res.ok) throw new Error("HTTP " + res.status);
       const blob = await res.blob();
       const a = document.createElement("a");
