@@ -11,7 +11,9 @@ from __future__ import annotations
 import copy
 import json
 import os
+import socket
 import sys
+import time
 import unittest
 from pathlib import Path
 from urllib.parse import urlparse
@@ -131,6 +133,75 @@ class ProtocolTests(unittest.TestCase):
     def test_json_responses_are_not_cached(self):
         _, headers, _ = harness.request(BASE, "GET", "/api/health")
         self.assertEqual(headers.get("Cache-Control"), "no-store")
+
+
+def raw_get(path: str) -> tuple[socket.socket, bytes]:
+    """GET over a plain socket; returns the still-open socket and the body (read by Content-Length)."""
+    u = urlparse(BASE)
+    s = socket.create_connection((u.hostname, u.port), timeout=10)
+    s.sendall(f"GET {path} HTTP/1.1\r\nHost: {u.netloc}\r\nConnection: close\r\n\r\n".encode())
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        chunk = s.recv(65536)
+        if not chunk:
+            break
+        buf += chunk
+    head, _, body = buf.partition(b"\r\n\r\n")
+    length = next(int(line.split(b":", 1)[1]) for line in head.split(b"\r\n")
+                  if line.lower().startswith(b"content-length:"))
+    while len(body) < length:
+        chunk = s.recv(65536)
+        if not chunk:
+            break
+        body += chunk
+    return s, body
+
+
+class ConnectionCloseTests(unittest.TestCase):
+    """Lingering close.
+
+    Some Windows machines run an HTTP-inspecting network filter (seen with an antivirus web
+    shield) that also watches 127.0.0.1. When the server sends FIN right behind the last bytes of
+    a response over ~64 KB, the filter sometimes drops the last partial block; the client then
+    waits about 19 seconds and gets a connection reset. The server therefore waits briefly for
+    the client to close first, like other HTTP servers do.
+    """
+
+    def test_server_waits_for_the_client_to_close_first(self):
+        s, body = raw_get("/app.js")
+        try:
+            self.assertGreater(len(body), 65280)
+            s.settimeout(0.3)
+            try:
+                early = s.recv(1)
+            except (socket.timeout, TimeoutError):
+                early = None
+            self.assertIsNone(early, "the server closed the connection right behind the last byte")
+        finally:
+            s.close()
+
+    def test_server_still_closes_when_the_client_does_not(self):
+        s, _ = raw_get("/api/health")
+        try:
+            s.settimeout(10)
+            started = time.time()
+            self.assertEqual(s.recv(1), b"")
+            self.assertLess(time.time() - started, 3)
+        finally:
+            s.close()
+
+    def test_large_responses_arrive_whole_every_time(self):
+        expected = None
+        failures = []
+        for i in range(200):
+            try:
+                status, _, raw = harness.request(BASE, "GET", "/app.js", timeout=5, retries=0)
+                expected = expected or len(raw)
+                if status != 200 or len(raw) != expected:
+                    failures.append(f"#{i}: status {status}, {len(raw)} bytes")
+            except OSError as e:
+                failures.append(f"#{i}: {type(e).__name__}: {e}")
+        self.assertEqual(failures, [], f"{len(failures)}/200 requests did not complete")
 
 
 UI_FILES = {

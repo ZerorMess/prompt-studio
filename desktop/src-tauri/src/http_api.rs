@@ -89,11 +89,7 @@ pub fn start_server() -> Result<u16, String> {
         for conn in listener.incoming() {
             match conn {
                 Ok(stream) => {
-                    thread::spawn(move || {
-                        if let Err(err) = handle_client(stream) {
-                            let _ = append_log(&format!("http error: {err}"));
-                        }
-                    });
+                    thread::spawn(move || serve_connection(stream));
                 }
                 Err(_) => thread::sleep(Duration::from_millis(20)),
             }
@@ -158,7 +154,40 @@ struct Reply<'a> {
     allow_origin: Option<String>,
 }
 
-fn handle_client(mut stream: TcpStream) -> Result<(), String> {
+/// How long to wait for the client to close first. See `linger_close`.
+const LINGER: Duration = Duration::from_secs(1);
+
+/// One request per connection (every response says `Connection: close`).
+fn serve_connection(mut stream: TcpStream) {
+    if let Err(err) = handle_client(&mut stream) {
+        let _ = append_log(&format!("http error: {err}"));
+    }
+    linger_close(stream);
+}
+
+/// Lingering close: after the response, wait (at most `LINGER`) for the client to close first,
+/// and only then close our side.
+///
+/// Some Windows machines run an HTTP-inspecting network filter (seen with an antivirus web
+/// shield) that also watches 127.0.0.1. When the server sends FIN right behind the last bytes
+/// of a response over ~64 KB, the filter sometimes drops the last partial block; the client
+/// then waits about 19 seconds and gets a connection reset.
+fn linger_close(mut stream: TcpStream) {
+    let deadline = Instant::now() + LINGER;
+    let mut buf = [0u8; 4096];
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+            break;
+        }
+        match stream.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+}
+
+fn handle_client(mut stream: &mut TcpStream) -> Result<(), String> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     let (method, path, body, headers) = read_request(&mut stream)?;
@@ -654,5 +683,61 @@ mod port_tests {
         let port = listener.local_addr().unwrap().port();
         assert_ne!(port, 8766);
         assert!((8765..=8864).contains(&port));
+    }
+}
+
+#[cfg(test)]
+mod close_tests {
+    use super::*;
+    use std::io::ErrorKind;
+
+    /// Serves one OPTIONS request on a throwaway loopback listener; returns the client socket
+    /// after the whole response has arrived, and the server thread.
+    fn served_once() -> (TcpStream, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            serve_connection(stream);
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .write_all(
+                format!("OPTIONS /x HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").as_bytes(),
+            )
+            .unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut response = Vec::new();
+        let mut tmp = [0u8; 1024];
+        while !response.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = client.read(&mut tmp).unwrap();
+            assert!(n > 0, "connection closed before the headers ended");
+            response.extend_from_slice(&tmp[..n]);
+        }
+        assert!(response.starts_with(b"HTTP/1.1 204"));
+        (client, server)
+    }
+
+    #[test]
+    fn server_waits_for_the_client_to_close_first() {
+        let (mut client, server) = served_once();
+        client.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+        let mut byte = [0u8; 1];
+        match client.read(&mut byte) {
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            other => panic!("server closed right behind the response: {other:?}"),
+        }
+        drop(client);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn server_still_closes_when_the_client_does_not() {
+        let (mut client, server) = served_once();
+        let started = Instant::now();
+        let mut byte = [0u8; 1];
+        assert_eq!(client.read(&mut byte).unwrap(), 0);
+        assert!(started.elapsed() < Duration::from_secs(3));
+        server.join().unwrap();
     }
 }
