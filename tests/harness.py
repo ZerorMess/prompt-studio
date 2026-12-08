@@ -5,8 +5,10 @@
 # so tests never read or write the repository's data/dictionary.json.
 from __future__ import annotations
 
+import html
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -29,6 +31,21 @@ APP_FILES = (
 )
 # 8765 is Prompt Studio's default port and 8766 belongs to a sibling tool: never use them in tests.
 RESERVED_PORTS = {8765, 8766}
+LOCAL_CONFIG = "config.local.json"
+# Sent as "Authorization: Bearer <TOKEN>" by request() unless the caller passes its own
+# Authorization header (an empty value sends none). Set from the page under test, so the
+# suites also pass against a server with auth_mode "required".
+TOKEN: str | None = None
+_TOKEN_META = re.compile(r'<meta name="ps-token" content="([^"]*)"')
+
+
+def page_token(base: str) -> str | None:
+    """The token the server put into the page it serves (None if the page has no token meta)."""
+    status, _, raw = request(base, "GET", "/", headers={"Authorization": ""})
+    if status != 200:
+        raise RuntimeError(f"GET / answered {status}")
+    m = _TOKEN_META.search(raw.decode("utf-8"))
+    return html.unescape(m.group(1)) if m else None
 
 
 def free_port() -> int:
@@ -59,6 +76,11 @@ def request(base: str, method: str, path: str, body=None, headers=None, timeout:
     """
     data = None
     hdrs = dict(headers or {})
+    auth = next((k for k in hdrs if k.lower() == "authorization"), None)
+    if auth is None and TOKEN:
+        hdrs["Authorization"] = f"Bearer {TOKEN}"
+    elif auth is not None and hdrs[auth] == "":
+        del hdrs[auth]
     if body is not None:
         data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode("utf-8")
         hdrs.setdefault("Content-Type", "application/json; charset=utf-8")
@@ -88,10 +110,20 @@ def post_json(base: str, path: str, doc, method: str = "POST"):
 
 
 class ServeInstance:
-    """serve.py running from a temporary copy of the app on a free port."""
+    """serve.py running from a temporary copy of the app on a free port.
 
-    def __init__(self, root: Path | None = None):
+    `local_config`, if given, is written to <root>/config.local.json before the first start
+    (a dict as JSON, or str/bytes as they are).
+    """
+
+    def __init__(self, root: Path | None = None, local_config=None):
         self.root = root or make_root()
+        if local_config is not None:
+            if isinstance(local_config, dict):
+                local_config = json.dumps(local_config, indent=2) + "\n"
+            if isinstance(local_config, str):
+                local_config = local_config.encode("utf-8")
+            (self.root / LOCAL_CONFIG).write_bytes(local_config)
         self.port = free_port()
         self.base = f"http://127.0.0.1:{self.port}"
         self.log_path = self.root / "serve.log"
@@ -157,6 +189,8 @@ def ui_args(description: str):
     ap.add_argument("--shots", default=None, help="folder for screenshots (default: a temp folder)")
     args = ap.parse_args()
     args.base = args.base.rstrip("/")
+    global TOKEN
+    TOKEN = page_token(args.base)
     args.shots = Path(args.shots) if args.shots else Path(tempfile.mkdtemp(prefix="prompt-studio-shots-"))
     args.shots.mkdir(parents=True, exist_ok=True)
     return args

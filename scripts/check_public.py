@@ -2,7 +2,7 @@
 """Guard for the PUBLIC repo: keep personal data and adult content out.
 
 Checks (run locally or in CI):
-  1. Only allowed files are tracked under data/.
+  1. Only allowed files are tracked under data/, and no config.local.json (local API token).
   2. data/dictionary.sample.json is valid, all categories assistant_use=true, no user categories.
   3. Tracked text files contain no obvious adult terms or personal paths.
 Exit code 1 on any problem.
@@ -33,12 +33,21 @@ def tracked() -> list[str]:
     return [l for l in out.splitlines() if l]
 
 
-def main() -> int:
+def path_problems(files: list[str]) -> list[str]:
+    """Problems from tracked paths alone."""
     problems: list[str] = []
-    files = tracked()
     for f in files:
         if f.startswith("data/") and f not in ALLOWED_DATA:
             problems.append(f"disallowed tracked data file: {f}")
+        name = f.rsplit("/", 1)[-1].lower()
+        if name == "config.local.json" or name.startswith("config.local.json."):
+            problems.append(f"config.local.json holds the local API token and must not be tracked: {f}")
+    return problems
+
+
+def main() -> int:
+    files = tracked()
+    problems = path_problems(files)
     sample = ROOT / "data" / "dictionary.sample.json"
     try:
         doc = json.loads(sample.read_text(encoding="utf-8"))

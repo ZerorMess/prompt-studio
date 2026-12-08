@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::auth::{self, Verdict};
 use crate::dictionary::{self, studio_root};
 
 // UI is embedded in the exe so updates replace it; user data never lives next to the code.
@@ -78,6 +79,8 @@ pub fn start_server() -> Result<u16, String> {
         .local_addr()
         .map_err(|e| e.to_string())?
         .port();
+    // Before port.txt, so a broken config.local.json never leaves it naming a dead port.
+    crate::auth::init(&studio_root()?)?;
     write_port_file(port)?;
     // Ensure a revision exists from current file
     if let Ok(doc) = dictionary::load() {
@@ -203,6 +206,15 @@ fn handle_client(mut stream: &mut TcpStream) -> Result<(), String> {
     };
     let mut stream = Reply { stream: &mut stream, allow_origin };
 
+    let auth = auth::current();
+    match auth::verdict(&auth, &method, &path_only, &headers) {
+        Verdict::Allow => {}
+        Verdict::Warn(problem) => {
+            let _ = append_log(&format!("auth warn: {problem} token {method} {path_only}"));
+        }
+        Verdict::Deny => return send_json(&mut stream, 401, &json!({"ok": false, "error": "unauthorized"})),
+    }
+
     if method == "OPTIONS" {
         return send(
             &mut stream,
@@ -233,7 +245,8 @@ fn handle_client(mut stream: &mut TcpStream) -> Result<(), String> {
                 "updated": updated,
                 "entries": entries,
                 "revision": REVISION.load(Ordering::SeqCst),
-                "port": port
+                "port": port,
+                "auth_mode": auth.mode.as_str()
             });
             send_json(&mut stream, 200, &payload)
         }
@@ -332,11 +345,22 @@ fn serve_static(stream: &mut Reply, name: &str, embedded: &'static [u8]) -> Resu
         Some("css") => "text/css; charset=utf-8",
         _ => "application/octet-stream",
     };
-    send_bytes(stream, 200, ctype, embedded.to_vec(), None)
+    send_bytes(stream, 200, ctype, with_token(name, embedded.to_vec()), None)
+}
+
+/// index.html goes out with the token in its `ps-token` meta tag, so app.js can send it.
+fn with_token(name: &str, bytes: Vec<u8>) -> Vec<u8> {
+    if name != "index.html" {
+        return bytes;
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    text.replacen(auth::TOKEN_META, &auth::token_meta(&auth::current().token), 1).into_bytes()
 }
 
 fn serve_from(stream: &mut Reply, path: PathBuf) -> Result<(), String> {
     let bytes = std::fs::read(&path).map_err(|e| format!("讀不到 {}: {e}", path.display()))?;
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    let bytes = with_token(name, bytes);
     let ctype = match path.extension().and_then(|s| s.to_str()) {
         Some("html") => "text/html; charset=utf-8",
         Some("js") => "text/javascript; charset=utf-8",
@@ -354,7 +378,7 @@ fn cors_headers(allow_origin: Option<&str>) -> String {
     let mut out = String::from("Vary: Origin\r\nCache-Control: no-store\r\n");
     if let Some(origin) = allow_origin {
         out.push_str(&format!(
-            "Access-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Methods: GET, POST, PUT, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n"
+            "Access-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Methods: GET, POST, PUT, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization\r\n"
         ));
     }
     out
@@ -381,6 +405,7 @@ fn send_bytes(
         200 => "OK",
         204 => "No Content",
         400 => "Bad Request",
+        401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
         500 => "Internal Server Error",

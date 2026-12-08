@@ -7,6 +7,8 @@ Binds to http://127.0.0.1:8765 by default (override with --port or PROMPT_STUDIO
 - Answers like the desktop app's local API (desktop/src-tauri/src/http_api.rs is the reference)
 - Refuses requests not addressed to 127.0.0.1/localhost on its port, and requests from other
   web pages (see check_access); local scripts that send no Origin work as before
+- Keeps a local API token in config.local.json next to this file (created on first start) and
+  checks "Authorization: Bearer <token>" according to its auth_mode (see check_token)
 - Reads and writes data/dictionary.json; falls back to data/dictionary.sample.json if needed
 - Before each write, copies the previous file to data/_old/dictionary_YYYYMMDD_HHMMSS.json
 - Does not filter entry or category text
@@ -14,8 +16,12 @@ Binds to http://127.0.0.1:8765 by default (override with --port or PROMPT_STUDIO
 """
 from __future__ import annotations
 
+import hmac
+import html
 import json
 import os
+import re
+import secrets
 import shutil
 import sys
 import tempfile
@@ -54,8 +60,133 @@ STATIC_FILES = {
 # Sent, with Access-Control-Allow-Origin, only to the app's own origin. Same as the desktop app.
 CORS_HEADERS = (
     ("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS"),
-    ("Access-Control-Allow-Headers", "Content-Type"),
+    ("Access-Control-Allow-Headers", "Content-Type, Authorization"),
 )
+
+# Local API token. Same file, format and rules as the desktop app (desktop/src-tauri/src/auth.rs).
+LOCAL_CONFIG = ROOT / "config.local.json"
+AUTH_MODES = ("off", "warn", "required")
+# index.html carries this empty tag; the page sent to the browser has the token in it.
+TOKEN_META = '<meta name="ps-token" content="" />'
+# Read once at start (main); changing config.local.json takes effect on the next start.
+AUTH_TOKEN = ""
+AUTH_MODE = "off"
+
+
+class LocalConfigError(Exception):
+    pass
+
+
+def read_local_config(path: Path) -> dict | None:
+    """config.local.json as a dict, None if it does not exist. A BOM is accepted (PowerShell adds one)."""
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise LocalConfigError(f"{path} is not valid UTF-8 JSON ({exc}); fix it or move it away") from None
+    if not isinstance(data, dict):
+        raise LocalConfigError(f"{path} must be a JSON object; fix it or move it away")
+    return data
+
+
+def _write_new_file(path: Path, data: dict, replace: bool) -> bool:
+    """Writes data as UTF-8 JSON without BOM through a temp file in the same folder.
+
+    replace=False creates the file only if it is absent (os.rename refuses an existing target
+    on Windows; os.link does elsewhere), so two servers starting together keep one token.
+    Returns False if the file already existed.
+    """
+    text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(text.encode("utf-8"))
+            f.flush()
+            os.fsync(f.fileno())
+        if replace:
+            os.replace(tmp, path)
+        elif os.name == "nt":
+            os.rename(tmp, path)
+        else:
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                raise
+            except OSError:
+                # No hard links on this file system: create directly (not atomic, still exclusive).
+                with open(path, "xb") as f:
+                    f.write(text.encode("utf-8"))
+        return True
+    except FileExistsError:
+        return False
+    finally:
+        # The temp file holds the token; never leave it behind.
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def ensure_token(path: Path) -> dict:
+    """The local config with a usable token: creates the file, or adds a token, when needed.
+
+    An existing non-empty token is never replaced, and every other field is kept. A file that
+    cannot be read as a JSON object is left alone and raises LocalConfigError.
+    """
+    data = read_local_config(path)
+    if data is None:
+        _write_new_file(path, {"token": secrets.token_urlsafe(32)}, replace=False)
+        data = read_local_config(path) or {}
+    if not _usable_token(data.get("token")):
+        data["token"] = secrets.token_urlsafe(32)
+        _write_new_file(path, data, replace=True)
+        data = read_local_config(path) or {}
+        if not _usable_token(data.get("token")):
+            raise LocalConfigError(f"{path} still has no token after writing one")
+    return data
+
+
+def _usable_token(token) -> bool:
+    return isinstance(token, str) and token != ""
+
+
+def auth_mode_of(data: dict) -> str:
+    """off (the default when absent), warn or required, case-insensitive.
+    Any other value means required: a mistyped security setting must not switch checks off."""
+    if "auth_mode" not in data:
+        return "off"
+    value = data["auth_mode"]
+    if isinstance(value, str) and value.strip(" \t").lower() in AUTH_MODES:
+        return value.strip(" \t").lower()
+    return "required"
+
+
+def token_meta(token: str) -> str:
+    return f'<meta name="ps-token" content="{html.escape(token, quote=True)}" />'
+
+
+def check_token(mode: str, token: str, auth_values: list[str], method: str, path: str) -> str | None:
+    """None if the request may go on; otherwise "missing" or "wrong" (the caller refuses it in
+    required mode and logs it in warn mode). Same rules as the desktop app.
+
+    Only /api/ paths need the token, except /api/health; the UI files must load without one,
+    because the page gets the token from index.html. OPTIONS (CORS preflight) never carries
+    Authorization, so it is exempt too; it changes nothing.
+    """
+    if mode == "off" or method == "OPTIONS" or not path.startswith("/api/") or path == "/api/health":
+        return None
+    values = [v.strip(" \t") for v in auth_values]
+    if not values or values == [""]:
+        return "missing"
+    m = re.fullmatch(r"([^ \t]+)[ \t]+(.+)", values[0]) if len(values) == 1 else None
+    if not m or m.group(1).lower() != "bearer":
+        return "wrong"
+    if not hmac.compare_digest(m.group(2).strip(" \t").encode("utf-8"), token.encode("utf-8")):
+        return "wrong"
+    return None
 
 
 def check_access(hosts: list[str], origins: list[str], port: int) -> tuple[str | None, str | None]:
@@ -331,19 +462,32 @@ class Handler(BaseHTTPRequestHandler):
             self._err(404, "not found")
             return False
         if error:
-            self.close_connection = True
-            # Read the body first: closing with unread bytes makes Windows reset the
-            # connection, and the client would see a reset instead of the 403.
-            try:
-                length = int(self.headers.get("Content-Length") or 0)
-            except ValueError:
-                length = 0
-            if 0 < length <= 20 * 1024 * 1024:
-                self.rfile.read(length)
-            self._err(403, error)
+            self._refuse(403, error)
             return False
         self._cors_origin = origin
+        path = urlparse(self.path).path
+        problem = check_token(AUTH_MODE, AUTH_TOKEN, header_values(self.headers, "authorization"),
+                              self.command, path)
+        if problem and AUTH_MODE == "warn":
+            # Never the token itself: only what was wrong and which request.
+            sys.stdout.write(f"[{self.log_date_time_string()}] auth warn: {problem} token {self.command} {path}\n")
+            sys.stdout.flush()
+        elif problem:
+            self._refuse(401, "unauthorized")  # CORS headers stay, so the app's page can read it
+            return False
         return True
+
+    def _refuse(self, status, msg):
+        self.close_connection = True
+        # Read the body first: closing with unread bytes makes Windows reset the
+        # connection, and the client would see a reset instead of the error.
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if 0 < length <= 20 * 1024 * 1024:
+            self.rfile.read(length)
+        self._err(status, msg)
 
     def end_headers(self):
         # Every response varies by Origin; only the app's own origin gets CORS headers.
@@ -397,6 +541,8 @@ class Handler(BaseHTTPRequestHandler):
             body = (ROOT / rel).read_bytes()
         except OSError:
             return False
+        if rel == "index.html":
+            body = body.replace(TOKEN_META.encode("utf-8"), token_meta(AUTH_TOKEN).encode("utf-8"), 1)
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
@@ -467,6 +613,7 @@ class Handler(BaseHTTPRequestHandler):
                     "entries": entries,
                     "revision": current_revision(),
                     "port": self.server.server_address[1],
+                    "auth_mode": AUTH_MODE,
                 }
             )
             return
@@ -567,6 +714,13 @@ def main():
     if not DATA_FILE.exists() and not SAMPLE_FILE.exists():
         print("找不到 data/dictionary.json 或 data/dictionary.sample.json", file=sys.stderr)
         sys.exit(1)
+    global AUTH_TOKEN, AUTH_MODE
+    try:
+        local = ensure_token(LOCAL_CONFIG)
+    except (LocalConfigError, OSError) as exc:
+        print(f"無法使用 {LOCAL_CONFIG}：{exc}", file=sys.stderr)
+        sys.exit(1)
+    AUTH_TOKEN, AUTH_MODE = local["token"], auth_mode_of(local)
     port = resolve_port()
     source = dictionary_path()
     server = LingeringServer((HOST, port), Handler)
@@ -576,6 +730,7 @@ def main():
     print(f"  讀取資料：{source}")
     if source == SAMPLE_FILE:
         print(f"  （尚未有 dictionary.json，目前使用範例詞庫；第一次儲存會寫入 {DATA_FILE}）")
+    print(f"  本機 API 驗證：auth_mode={AUTH_MODE}（token 在 {LOCAL_CONFIG}）")
     print("  結束請按 Ctrl+C")
     print(flush=True)
     try:
