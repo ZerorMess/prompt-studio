@@ -439,8 +439,38 @@ class AccessTests(unittest.TestCase):
 
     def test_wildcard_cors_is_gone(self):
         for method in ("GET", "OPTIONS"):
-            _, hdrs, _ = harness.request(BASE, method, "/api/data")
-            self.assertNotEqual(hdrs.get("Access-Control-Allow-Origin"), "*", method)
+            for headers in ({}, {"Origin": "http://evil.example"}, {"Origin": self.app_origins[0]}):
+                _, hdrs, _ = harness.request(BASE, method, "/api/data", headers=headers)
+                self.assertNotEqual(hdrs.get("Access-Control-Allow-Origin"), "*", f"{method} {headers}")
+
+    def test_odd_header_spellings_are_still_checked(self):
+        # Both servers must read these the same way; none of them may slip a foreign Origin past.
+        p = self.port
+        # A malformed "Origin :" line: serve.py refuses the request as malformed (400), the desktop
+        # app reads it as Origin (403). Either way it is refused.
+        status, _ = raw_request(
+            f"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\nOrigin : http://evil.example\r\n"
+            "Connection: close\r\n\r\n".encode()
+        )
+        self.assertIn(status, (400, 403), "space before colon")
+        cases = {
+            "bare LF before Origin": f"Host: 127.0.0.1:{p}\r\nX-A: a\nOrigin: http://evil.example\r\n",
+            "tab-padded foreign Origin": f"Host: 127.0.0.1:{p}\r\nOrigin:\thttp://evil.example\t\r\n",
+        }
+        for label, hdrs in cases.items():
+            status, payload = raw_request(f"GET /api/health HTTP/1.1\r\n{hdrs}Connection: close\r\n\r\n".encode())
+            self.assertEqual((status, payload), (403, FORBIDDEN_ORIGIN), label)
+        status, payload = raw_request(
+            f"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{p}\xa0\r\nConnection: close\r\n\r\n".encode("latin-1")
+        )
+        self.assertEqual((status, payload), (403, FORBIDDEN_HOST), "NBSP after Host")
+
+    def test_absolute_form_target_is_404(self):
+        status, payload = raw_request(
+            f"GET http://evil.example/api/health HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n"
+            "Connection: close\r\n\r\n".encode()
+        )
+        self.assertEqual((status, payload), (404, {"ok": False, "error": "not found"}))
 
 
 if __name__ == "__main__":

@@ -68,13 +68,21 @@ def check_access(hosts: list[str], origins: list[str], port: int) -> tuple[str |
     - No Origin (local scripts, curl): allowed, and no CORS headers are sent.
     """
     local = (f"127.0.0.1:{port}", f"localhost:{port}")
-    if len(hosts) != 1 or hosts[0].strip().lower() not in local:
+    # Only spaces and tabs are trimmed (str.strip() would also drop NBSP and friends).
+    hosts = [h.strip(" \t") for h in hosts]
+    origins = [o.strip(" \t") for o in origins]
+    if len(hosts) != 1 or hosts[0].lower() not in local:
         return "forbidden host", None
     if not origins:
         return None, None
-    if len(origins) == 1 and origins[0].strip().lower() in tuple("http://" + a for a in local):
-        return None, origins[0].strip()
+    if len(origins) == 1 and origins[0].lower() in tuple("http://" + a for a in local):
+        return None, origins[0]
     return "forbidden origin", None
+
+
+def header_values(headers, name: str) -> list[str]:
+    """All values of a header, matching names like the desktop app does ("Origin :" counts as Origin)."""
+    return [v for k, v in headers.items() if k.strip(" \t").lower() == name]
 
 # Like the desktop app: an in-process save counter that starts at 1 and goes up by one per save.
 _revision = 1
@@ -306,11 +314,21 @@ class Handler(BaseHTTPRequestHandler):
         self._cors_origin = None
         if not super().parse_request():
             return False
+        if self.headers.defects:
+            # A malformed header line (e.g. "Origin : x") ends the header block early, so
+            # headers after it would go unchecked. Refuse instead of guessing.
+            self.close_connection = True
+            self._err(400, "bad request")
+            return False
         error, origin = check_access(
-            self.headers.get_all("Host") or [],
-            self.headers.get_all("Origin") or [],
+            header_values(self.headers, "host"),
+            header_values(self.headers, "origin"),
             self.server.server_address[1],
         )
+        if not error and urlparse(self.path).netloc:
+            # Absolute-form target ("GET http://host/path"): the desktop app answers 404, so do we.
+            self._err(404, "not found")
+            return False
         if error:
             self.close_connection = True
             # Read the body first: closing with unread bytes makes Windows reset the

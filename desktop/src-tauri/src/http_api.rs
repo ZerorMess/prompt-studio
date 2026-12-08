@@ -128,7 +128,11 @@ fn append_log(line: &str) -> Result<(), String> {
 /// `headers` keys are lowercase, as `read_request` returns them.
 pub(crate) fn check_access(headers: &[(String, String)], port: u16) -> Result<Option<String>, &'static str> {
     let values = |name: &str| -> Vec<&str> {
-        headers.iter().filter(|(k, _)| k == name).map(|(_, v)| v.trim()).collect()
+        headers
+            .iter()
+            .filter(|(k, _)| k == name)
+            .map(|(_, v)| v.trim_matches(|c| c == ' ' || c == '\t'))
+            .collect()
     };
     let local = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
     match values("host").as_slice() {
@@ -395,7 +399,9 @@ fn read_request(stream: &mut TcpStream) -> Result<(String, String, Vec<u8>, Vec<
         .ok_or_else(|| "不完整的 HTTP 請求".to_string())?;
     let header_bytes = &buf[..header_end];
     let header_text = String::from_utf8_lossy(header_bytes);
-    let mut lines = header_text.split("\r\n");
+    // Bare LF also ends a header line, as in serve.py; otherwise a header hidden behind
+    // "\n" would be seen by one server and not the other.
+    let mut lines = header_text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l));
     let request_line = lines.next().unwrap_or("");
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("GET").to_uppercase();
@@ -547,6 +553,14 @@ mod access_tests {
         assert!(!r.contains("Access-Control-Allow-Origin"), "{r}");
         let body: Value = serde_json::from_str(r.split("\r\n\r\n").nth(1).unwrap()).unwrap();
         assert_eq!(body, json!({"ok": false, "error": "forbidden origin"}));
+    }
+
+    #[test]
+    fn server_sees_origin_hidden_behind_bare_lf() {
+        let r = round_trip(
+            "OPTIONS /api/data HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-A: a\nOrigin: http://evil.example\r\nConnection: close\r\n\r\n",
+        );
+        assert!(r.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{r}");
     }
 
     #[test]
